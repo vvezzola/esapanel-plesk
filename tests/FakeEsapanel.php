@@ -1,0 +1,131 @@
+<?php
+
+/**
+ * An Esapanel in memory, for the tests: it answers the calls of the API v1 that the extension makes, with the same
+ * shapes, and records them.
+ */
+class FakeEsapanel
+{
+    /** @var array<string, mixed> */
+    public $me = [
+        'id' => 4, 'username' => 'api-plesk', 'role' => 'hosting_panel',
+        'customer' => ['id' => 1, 'name' => 'Provider', 'tier' => 'admin'],
+        'actions' => Modules_Esapanel_Connections::REQUIRED_ACTIONS,
+    ];
+
+    /** @var array<int, array<string, mixed>> */
+    public $customers = [];
+
+    /** @var array<int, array<string, mixed>> */
+    public $subscriptions = [];
+
+    /** @var list<string> */
+    public $calls = [];
+
+    /** @var int|null the status every call answers, to simulate a panel that does not answer */
+    public $down = null;
+
+    /** @var int */
+    private $next = 100;
+
+    /**
+     * @param  list<string>  $headers
+     * @return array{0: int, 1: string}
+     */
+    public function __invoke(string $method, string $url, array $headers, ?string $body): array
+    {
+        $parts = parse_url($url);
+        parse_str($parts['query'] ?? '', $query);
+        $path = substr($parts['path'], strlen('/api/v1/'));
+        $data = $body === null ? [] : json_decode($body, true);
+        $this->calls[] = $method . ' ' . $path;
+
+        if ($this->down !== null) {
+            return [$this->down, json_encode(['message' => 'down'])];
+        }
+
+        if ($method === 'GET' && $path === 'me') {
+            return $this->ok($this->me);
+        }
+
+        if ($method === 'GET' && $path === 'server/modules') {
+            return $this->ok([['code' => 'nsp', 'active' => true, 'sellable' => true], ['code' => 'lsp', 'active' => false, 'sellable' => false]]);
+        }
+
+        if ($method === 'GET' && $path === 'customers') {
+            return $this->ok(array_values(array_filter($this->customers, function (array $customer) use ($query) {
+                return (! isset($query['external_ref']) || $customer['external_ref'] === $query['external_ref'])
+                    && (! isset($query['email']) || strtolower($customer['email']) === strtolower($query['email']));
+            })), true);
+        }
+
+        if ($method === 'POST' && $path === 'customers') {
+            foreach ($this->customers as $customer) {
+                if ($customer['owner_email'] === $data['owner_email']) {
+                    return [422, json_encode(['message' => 'The owner email has already been taken.', 'errors' => ['owner_email' => ['taken']]])];
+                }
+            }
+
+            $id = $this->next++;
+            $this->customers[$id] = ['id' => $id, 'status' => 'active', 'notes' => null] + $data;
+
+            return [201, json_encode(['data' => $this->customers[$id]])];
+        }
+
+        if (preg_match('#^customers/(\d+)$#', $path, $match)) {
+            $id = (int) $match[1];
+
+            if (! isset($this->customers[$id])) {
+                return [404, json_encode(['message' => 'Not found.'])];
+            }
+
+            if ($method === 'PUT') {
+                $this->customers[$id] = $data + $this->customers[$id];
+            }
+
+            return $this->ok($this->customers[$id]);
+        }
+
+        if ($method === 'GET' && $path === 'subscriptions') {
+            return $this->ok(array_values(array_filter($this->subscriptions, function (array $subscription) use ($query) {
+                return ! isset($query['external_ref']) || $subscription['external_ref'] === $query['external_ref'];
+            })), true);
+        }
+
+        if ($method === 'POST' && $path === 'subscriptions') {
+            $id = $this->next++;
+            $this->subscriptions[$id] = ['id' => $id, 'status' => 'active', 'customer_id' => $data['customer_id'], 'label' => $data['label'], 'external_ref' => $data['external_ref'], 'service_plan' => ['id' => $data['service_plan_id']]];
+
+            return [201, json_encode(['data' => $this->subscriptions[$id]])];
+        }
+
+        if (preg_match('#^subscriptions/(\d+)/(status|plan|services)$#', $path, $match) && $method === 'PUT') {
+            $id = (int) $match[1];
+
+            if (! isset($this->subscriptions[$id])) {
+                return [404, json_encode(['message' => 'Not found.'])];
+            }
+
+            if ($match[2] === 'status') {
+                $this->subscriptions[$id]['status'] = $data['status'];
+            } elseif ($match[2] === 'plan') {
+                $this->subscriptions[$id]['service_plan'] = ['id' => $data['service_plan_id']];
+            } else {
+                $this->subscriptions[$id]['label'] = $data['label'];
+            }
+
+            return $this->ok($this->subscriptions[$id]);
+        }
+
+        return [404, json_encode(['message' => 'No route ' . $method . ' ' . $path])];
+    }
+
+    /**
+     * @param  mixed  $data
+     * @return array{0: int, 1: string}
+     */
+    private function ok($data, bool $paginated = false): array
+    {
+        return [200, json_encode(['data' => $data] + ($paginated ? ['meta' => ['last_page' => 1]] : []))];
+    }
+}
