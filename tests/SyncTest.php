@@ -1,0 +1,269 @@
+<?php
+
+/**
+ * A Plesk with one customer of the administrator, one of a reseller, and their subscriptions; the plan "gold" is
+ * linked to the plan 6 of the Esapanel.
+ *
+ * @return array{store: Modules_Esapanel_Store, esapanel: FakeEsapanel, sync: Modules_Esapanel_Sync, id: string, plesk: array<string, mixed>}
+ */
+function sync_setup(): array
+{
+    $store = new Modules_Esapanel_Store([]);
+    $esapanel = new FakeEsapanel();
+    $connections = new Modules_Esapanel_Connections($store, $esapanel);
+    $id = $connections->connect('https://panel.example.com', 'key')['id'];
+    $store->set('links.' . $id, ['gold' => 6]);
+
+    return [
+        'store' => $store,
+        'esapanel' => $esapanel,
+        'sync' => new Modules_Esapanel_Sync($store, $connections),
+        'id' => $id,
+        'plesk' => [
+            'server_guid' => 'srv',
+            'plans' => [],
+            'customers' => [
+                2 => ['id' => 2, 'login' => 'rossi', 'name' => 'Rossi Srl', 'email' => 'rossi@example.org', 'active' => true, 'owner' => 'admin'],
+                3 => ['id' => 3, 'login' => 'verdi', 'name' => 'Verdi', 'email' => 'verdi@example.org', 'active' => true, 'owner' => 'reseller1'],
+            ],
+            'subscriptions' => [
+                1 => ['id' => 1, 'name' => 'rossi.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'],
+                2 => ['id' => 2, 'name' => 'other.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'silver'],
+                3 => ['id' => 3, 'name' => 'verdi.example', 'owner_id' => 3, 'active' => true, 'plan_guid' => 'gold'],
+            ],
+        ],
+    ];
+}
+
+/**
+ * @param  array<string, mixed>  $esapanel
+ * @return list<array<string, mixed>>
+ */
+function posts(FakeEsapanel $esapanel): array
+{
+    return array_values(array_filter($esapanel->calls, function (string $call) {
+        return strpos($call, 'POST ') === 0;
+    }));
+}
+
+function test_a_subscription_with_a_linked_plan_gets_its_customer_and_subscription(): void
+{
+    $s = sync_setup();
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, $report['customers_created']);
+    same(1, $report['subscriptions_created']);
+    $customer = array_values($s['esapanel']->customers)[0];
+    same('plesk:srv:customer:2', $customer['external_ref']);
+    same('Rossi Srl', $customer['name']);
+    same('password', $customer['password_mode'], 'no invitation while the access of the customers is off');
+    $subscription = array_values($s['esapanel']->subscriptions)[0];
+    same(['plesk:srv:subscription:1', 'rossi.example', 6, $customer['id']], [$subscription['external_ref'], $subscription['label'], $subscription['service_plan']['id'], $subscription['customer_id']]);
+}
+
+function test_a_plan_not_linked_brings_nothing(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, count($s['esapanel']->subscriptions), 'only the subscription of the linked plan');
+}
+
+function test_the_customers_of_a_reseller_of_plesk_are_left_out(): void
+{
+    $s = sync_setup();
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, $report['resellers_left_out']);
+    same(1, count($s['esapanel']->customers));
+}
+
+function test_with_the_access_of_the_customers_on_the_owner_is_invited(): void
+{
+    $s = sync_setup();
+    $s['store']->set('settings', ['customer_access' => true]);
+    $s['sync']->run($s['id'], $s['plesk']);
+
+    $customer = array_values($s['esapanel']->customers)[0];
+    same('link', $customer['password_mode']);
+    same(false, isset($customer['password']));
+}
+
+function test_the_subscriptions_of_the_administrator_of_plesk_are_left_out(): void
+{
+    $s = sync_setup();
+    $s['plesk']['subscriptions'] = [
+        5 => ['id' => 5, 'name' => 'server.example', 'owner_id' => 1, 'active' => true, 'plan_guid' => 'gold'],
+        6 => ['id' => 6, 'name' => 'other.example', 'owner_id' => 0, 'active' => true, 'plan_guid' => 'gold'],
+    ];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(2, $report['administrator_left_out'], 'also those without an owner in the answer of Plesk');
+    same([], $report['errors']);
+    same([], $s['esapanel']->subscriptions);
+}
+
+function test_running_again_creates_nothing_more(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $before = count(posts($s['esapanel']));
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same($before, count(posts($s['esapanel'])));
+    same([0, 0, 0], [$report['customers_created'], $report['subscriptions_created'], $report['updated']]);
+}
+
+function test_a_lost_correspondence_finds_the_objects_again_instead_of_doubling_them(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['store']->set('map.' . $s['id'], null);
+    $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, count($s['esapanel']->customers));
+    same(1, count($s['esapanel']->subscriptions));
+}
+
+function test_a_customer_with_the_email_of_one_already_in_the_esapanel_waits_for_the_choice(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->customers[50] = ['id' => 50, 'name' => 'Rossi', 'email' => 'ROSSI@example.org', 'owner_email' => 'old@example.org', 'external_ref' => null, 'status' => 'active'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, $report['pending']);
+    same([], $s['esapanel']->subscriptions, 'nothing created while waiting');
+    same([2 => ['candidate' => 50, 'candidate_name' => 'Rossi', 'name' => 'Rossi Srl', 'email' => 'rossi@example.org']], $s['sync']->pending($s['id']));
+
+    $s['sync']->decide($s['id'], 2, 50);
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(0, $report['pending']);
+    same(0, $report['customers_created']);
+    same('plesk:srv:customer:2', $s['esapanel']->customers[50]['external_ref'], 'the linked customer carries the reference');
+    same(50, array_values($s['esapanel']->subscriptions)[0]['customer_id']);
+}
+
+function test_the_administrator_can_choose_a_new_customer_instead(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->customers[50] = ['id' => 50, 'name' => 'Rossi', 'email' => 'rossi@example.org', 'owner_email' => 'old@example.org', 'external_ref' => null, 'status' => 'active'];
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['sync']->decide($s['id'], 2, 'new');
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, $report['customers_created']);
+    same(2, count($s['esapanel']->customers));
+}
+
+function test_suspension_follows_plesk_both_ways(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+
+    $s['plesk']['subscriptions'][1]['active'] = false;
+    same(1, $s['sync']->run($s['id'], $s['plesk'])['suspended']);
+    same('suspended', $s['esapanel']->subscriptions[$subscriptionId]['status']);
+    same(0, $s['sync']->run($s['id'], $s['plesk'])['suspended'], 'once');
+
+    $s['plesk']['subscriptions'][1]['active'] = true;
+    same(1, $s['sync']->run($s['id'], $s['plesk'])['reactivated']);
+    same('active', $s['esapanel']->subscriptions[$subscriptionId]['status']);
+}
+
+function test_a_subscription_suspended_in_the_esapanel_by_its_administrator_is_not_reactivated(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['esapanel']->subscriptions[$subscriptionId]['status'] = 'suspended';
+
+    same(0, $s['sync']->run($s['id'], $s['plesk'])['reactivated']);
+    same('suspended', $s['esapanel']->subscriptions[$subscriptionId]['status']);
+}
+
+function test_a_subscription_removed_from_plesk_is_only_suspended(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    unset($s['plesk']['subscriptions'][1]);
+
+    same(1, $s['sync']->run($s['id'], $s['plesk'])['suspended']);
+    same('suspended', $s['esapanel']->subscriptions[$subscriptionId]['status']);
+    same(0, $s['sync']->run($s['id'], $s['plesk'])['suspended'], 'once');
+    same(false, in_array('DELETE subscriptions/' . $subscriptionId, $s['esapanel']->calls, true), 'never deleted');
+}
+
+function test_a_change_of_plan_follows_and_a_plan_no_longer_linked_suspends(): void
+{
+    $s = sync_setup();
+    $s['store']->set('links.' . $s['id'], ['gold' => 6, 'platinum' => 8]);
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+
+    $s['plesk']['subscriptions'][1]['plan_guid'] = 'platinum';
+    $s['sync']->run($s['id'], $s['plesk']);
+    same(8, $s['esapanel']->subscriptions[$subscriptionId]['service_plan']['id']);
+
+    $s['plesk']['subscriptions'][1]['plan_guid'] = 'silver';
+    same(1, $s['sync']->run($s['id'], $s['plesk'])['suspended']);
+
+    $s['plesk']['subscriptions'][1]['plan_guid'] = 'gold';
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+    same([0, 1], [$report['subscriptions_created'], $report['reactivated']], 'linked again: the same subscription comes back');
+    same(6, $s['esapanel']->subscriptions[$subscriptionId]['service_plan']['id']);
+}
+
+function test_names_changed_in_plesk_change_in_the_esapanel(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $customerId = array_keys($s['esapanel']->customers)[0];
+
+    $s['plesk']['subscriptions'][1]['name'] = 'rossi-new.example';
+    $s['plesk']['customers'][2]['name'] = 'Rossi Spa';
+    $s['sync']->run($s['id'], $s['plesk']);
+
+    same('rossi-new.example', $s['esapanel']->subscriptions[$subscriptionId]['label']);
+    same('Rossi Spa', $s['esapanel']->customers[$customerId]['name']);
+    same('active', $s['esapanel']->customers[$customerId]['status'], 'the rest of the customer kept');
+}
+
+function test_a_refusal_for_one_subscription_does_not_stop_the_others(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->customers[60] = ['id' => 60, 'name' => 'Other', 'email' => 'other@example.org', 'owner_email' => 'rossi@example.org', 'external_ref' => null, 'status' => 'active'];
+    $s['plesk']['customers'][4] = ['id' => 4, 'login' => 'bianchi', 'name' => 'Bianchi', 'email' => 'bianchi@example.org', 'active' => true, 'owner' => 'admin'];
+    $s['plesk']['subscriptions'][4] = ['id' => 4, 'name' => 'bianchi.example', 'owner_id' => 4, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(1, count($report['errors']));
+    same(0, strpos($report['errors'][0], 'rossi.example: '), 'the error names the subscription');
+    same(1, $report['subscriptions_created'], 'bianchi.example created anyway');
+}
+
+function test_an_esapanel_that_does_not_answer_stops_the_run(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->down = 0;
+
+    fails(function () use ($s) {
+        $s['sync']->run($s['id'], $s['plesk']);
+    }, 'does not answer');
+}
+
+
+function test_a_customer_of_plesk_without_email_stops_only_its_subscription(): void
+{
+    $s = sync_setup();
+    $s['plesk']['customers'][2]['email'] = '';
+    $s['plesk']['customers'][4] = ['id' => 4, 'login' => 'bianchi', 'name' => 'Bianchi', 'email' => 'bianchi@example.org', 'active' => true, 'owner' => 'admin'];
+    $s['plesk']['subscriptions'][4] = ['id' => 4, 'name' => 'bianchi.example', 'owner_id' => 4, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(['rossi.example: its customer rossi has no email in Plesk.'], $report['errors']);
+    same(1, $report['subscriptions_created'], 'bianchi.example created anyway');
+}

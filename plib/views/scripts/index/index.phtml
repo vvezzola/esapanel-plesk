@@ -1,1 +1,78 @@
-<p><?php echo $this->escape('Esapanel extension ' . $this->version . ': not connected to an Esapanel yet.'); ?></p>
+<?php
+/**
+ * The page of the extension: the Esapanel connected and the settings.
+ *
+ * @var Zend_View $this
+ */
+$url = function (string $action, array $params = []): string {
+    return $this->escape(pm_Context::getActionUrl('index', $action) . ($params === [] ? '' : '?' . http_build_query($params)));
+};
+?>
+<p><?php echo $this->escape($this->lmsg('intro')); ?></p>
+<p>
+    <a class="btn" href="<?php echo $url('connect'); ?>"><?php echo $this->escape($this->lmsg('connectTitle')); ?></a>
+    <?php if ($this->rows !== []): ?>
+        <a class="btn" href="<?php echo $url('sync'); ?>"><?php echo $this->escape($this->lmsg('syncNow')); ?></a>
+    <?php endif; ?>
+</p>
+
+<?php if ($this->rows === []): ?>
+    <p><?php echo $this->escape($this->lmsg('noConnection')); ?></p>
+<?php else: ?>
+    <table class="list">
+        <thead>
+            <tr>
+                <th><?php echo $this->escape($this->lmsg('esapanel')); ?></th>
+                <th><?php echo $this->escape($this->lmsg('modules')); ?></th>
+                <th><?php echo $this->escape($this->lmsg('linkedPlans')); ?></th>
+                <th><?php echo $this->escape($this->lmsg('lastSync')); ?></th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+        <?php foreach ($this->rows as $row): $connection = $row['connection']; $report = $row['report']; ?>
+            <tr>
+                <td>
+                    <?php echo $this->escape($connection['url']); ?><br>
+                    <small><?php echo $this->escape($connection['customer_name'] . ' · ' . $connection['account']); ?></small>
+                </td>
+                <td><?php echo $this->escape(strtoupper(implode(', ', $connection['modules']))); ?></td>
+                <td><a href="<?php echo $url('plans', ['id' => $connection['id']]); ?>"><?php echo (int) $row['links']; ?></a></td>
+                <td>
+                    <?php if ($report === null): ?>
+                        <?php echo $this->escape($this->lmsg('never')); ?>
+                    <?php elseif (isset($report['failed'])): ?>
+                        <span class="hint-failed"><?php echo $this->escape($report['at'] . ' · ' . $report['failed']); ?></span>
+                    <?php else: ?>
+                        <?php echo $this->escape($report['at']); ?><br>
+                        <small><?php echo $this->escape($this->lmsg('reportLine', [
+                            'customers' => $report['customers_created'], 'subscriptions' => $report['subscriptions_created'],
+                            'updated' => $report['updated'], 'suspended' => $report['suspended'], 'reactivated' => $report['reactivated'],
+                        ])); ?></small>
+                        <?php if (($report['administrator_left_out'] ?? 0) > 0): ?>
+                            <br><small><?php echo $this->escape($this->lmsg('administratorLeftOut', ['count' => $report['administrator_left_out']])); ?></small>
+                        <?php endif; ?>
+                        <?php if ($report['resellers_left_out'] > 0): ?>
+                            <br><small><?php echo $this->escape($this->lmsg('resellersLeftOut', ['count' => $report['resellers_left_out']])); ?></small>
+                        <?php endif; ?>
+                        <?php foreach ($report['errors'] as $error): ?>
+                            <br><small class="hint-failed"><?php echo $this->escape($error); ?></small>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                    <?php if ($row['pending'] > 0): ?>
+                        <br><a href="<?php echo $url('pending', ['id' => $connection['id']]); ?>"><?php echo $this->escape($this->lmsg('pendingLink', ['count' => $row['pending']])); ?></a>
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <a href="<?php echo $url('plans', ['id' => $connection['id']]); ?>"><?php echo $this->escape($this->lmsg('plansLink')); ?></a> ·
+                    <a href="<?php echo $url('disconnect', ['id' => $connection['id']]); ?>"><?php echo $this->escape($this->lmsg('disconnect')); ?></a>
+                </td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+<?php endif; ?>
+
+<h3><?php echo $this->escape($this->lmsg('settings')); ?></h3>
+<?php echo $this->settingsForm; ?>
+<p><small><?php echo $this->escape('Esapanel ' . $this->version); ?></small></p>
