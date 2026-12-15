@@ -15,7 +15,7 @@ The modules come one at a time:
 | Module | What it does in Plesk | State |
 |---|---|---|
 | NSP (Name Server) | Secondary DNS for the domains the administrator chooses | in development |
-| WFP (Web File) | An "Esapanel" destination in the Backup Manager | planned |
+| WFP (Web File) | The FTP storage of a subscription, over FTPS, set to an account of the Esapanel | planned |
 
 ## Requirements
 
