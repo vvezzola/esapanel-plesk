@@ -55,6 +55,9 @@ class FakeEsapanel
     /** @var bool the list of the subscriptions comes without its elements */
     public $listIncomplete = false;
 
+    /** @var bool a subscription cannot be read by itself */
+    public $subscriptionForbidden = false;
+
     /** @var int */
     private $next = 100;
 
@@ -143,6 +146,10 @@ class FakeEsapanel
         }
 
         if (preg_match('#^subscriptions/(\d+)$#', $path, $match) && $method === 'GET') {
+            if ($this->subscriptionForbidden) {
+                return [403, json_encode(['message' => 'This action is unauthorized.'])];
+            }
+
             return isset($this->subscriptions[(int) $match[1]]) ? $this->ok($this->subscriptions[(int) $match[1]]) : [404, json_encode(['message' => 'Not found.'])];
         }
 

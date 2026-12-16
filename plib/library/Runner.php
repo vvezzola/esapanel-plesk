@@ -46,7 +46,11 @@ class Modules_Esapanel_Runner
                 foreach (array_keys($connections->all()) as $id) {
                     if ($store->get('nsp.' . $id, [])['active'] ?? false) {
                         // Only then: it reads every zone of Plesk.
-                        $plesk['name_servers'] = $reader->nameServersBySubscription();
+                        try {
+                            $plesk['name_servers'] = $reader->nameServersBySubscription();
+                        } catch (Modules_Esapanel_Exception $exception) {
+                            $plesk['name_servers_error'] = $exception->getMessage();
+                        }
 
                         break;
                     }

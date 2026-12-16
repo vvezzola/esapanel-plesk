@@ -175,3 +175,48 @@ function test_a_list_without_some_subscriptions_forgets_none_of_them(): void
 
     same(['suspended'], states($s), 'still followed');
 }
+
+function test_a_state_missing_from_the_list_is_read_before_anything_is_changed(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['plesk']['subscriptions'][1]['active'] = false;
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['esapanel']->subscriptions[$subscriptionId]['status'] = 'disabled';
+    $s['esapanel']->listIncomplete = true;
+
+    foreach ([true, false, true] as $active) {
+        $s['plesk']['subscriptions'][1]['active'] = $active;
+        $s['sync']->run($s['id'], $s['plesk']);
+        same(['disabled'], states($s));
+    }
+}
+
+function test_a_subscription_that_cannot_be_read_is_left_alone_and_does_not_stop_the_others(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['esapanel']->listIncomplete = true;
+    $s['esapanel']->subscriptionForbidden = true;
+    $s['plesk']['subscriptions'][1]['active'] = false;
+    $s['plesk']['subscriptions'][3] = ['id' => 3, 'name' => 'new.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same(['active', 'active'], states($s));
+    same([1, 1], [$report['subscriptions_created'], count($report['errors'])]);
+    same(0, strpos($report['errors'][0], 'rossi.example: '));
+}
+
+function test_when_plesk_does_not_give_its_zones_only_nsp_stands_still(): void
+{
+    $s = modules_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    unset($s['plesk']['name_servers']);
+    $s['plesk']['name_servers_error'] = 'Plesk refused a request of its API: records';
+    $s['plesk']['subscriptions'][3] = ['id' => 3, 'name' => 'new.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk'], 1000 + 2 * Modules_Esapanel_Nsp::LEAVE_AFTER);
+
+    same([[6, 'active'], [9, 'active'], [9, 'active']], plans_and_states($s), 'only the other module is made');
+    same(['NSP: Plesk refused a request of its API: records'], $report['errors']);
+}
