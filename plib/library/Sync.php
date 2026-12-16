@@ -1,15 +1,18 @@
 <?php
 
 /**
- * Plesk commands, the Esapanel follows: the subscriptions of Plesk with a linked service plan get their subscription
- * in the Esapanel, with the linked plan, under the same customer. The extension keeps the correspondence; in the
- * Esapanel every object carries a reference to the Plesk object (`external_ref`), so that a lost correspondence is
+ * Plesk commands, the Esapanel follows: a subscription of Plesk with a linked service plan gets its subscription in the
+ * Esapanel, with the linked plan, under the same customer, when it uses a module switched on (Modules): the link tells
+ * which plan, not who gets it. NSP is used when a zone of the subscription names the secondary among its NS records. The
+ * extension keeps the correspondence; in the Esapanel every object carries a reference to the Plesk object (`external_ref`), so that a lost correspondence is
  * found again instead of creating a double. The reference is enough: an Idempotency-Key would bring back for a day a
  * refusal whose cause the administrator has already removed.
  *
  * - A customer of Plesk with the email of a customer that the reseller of the server already has is not created: the
  *   administrator chooses whether to link it to that customer or to create a new one. A customer that comes from this
  *   same Plesk is never offered: two customers of Plesk would share one, and their subscriptions with it.
+ * - A module no longer used (no zone names the secondary any more) suspends its subscription after a day, as a zone
+ *   leaves the secondary: a DNS template applied by mistake switches nothing off. Used again, it comes back.
  * - Suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan that is not linked, is
  *   only suspended in the Esapanel: its data stay until the administrator deletes it there.
  * - This Plesk server has its own reseller in the Esapanel, the owner of the API account. Every customer and every
@@ -23,6 +26,11 @@ class Modules_Esapanel_Sync
      * The id Plesk gives to its administrator, owner of its own subscriptions: its XML API gives no owner (0) for them.
      */
     public const PLESK_ADMIN_ID = 1;
+
+    /**
+     * The state of a subscription of the Esapanel that could not be read: nothing of it is changed in this run.
+     */
+    private const UNKNOWN = 'unknown';
 
     /** @var int The reseller of this server in the Esapanel, which the API account belongs to. */
     private $serverResellerId;
@@ -39,8 +47,29 @@ class Modules_Esapanel_Sync
     /** @var string */
     private $prefix;
 
-    /** @var array{customers: array<int, int>, customer_info: array<int, array{name: string, email: string}>, subscriptions: array<int, array{id: int, plan: int, label: string, suspended_by_us: bool, gone: bool}>, pending: array<int, array{candidate: int, candidate_name: string, name: string, email: string}>, decisions: array<int, int|string>} */
+    /** @var Modules_Esapanel_Modules */
+    private $modules;
+
+    /** @var string the connection of this run */
+    private $id;
+
+    /** @var array<string, string> what to do with each module in this run */
+    private $modes = [];
+
+    /** @var array{customers: array<int, int>, customer_info: array<int, array{name: string, email: string}>, subscriptions: array<int, array<string, array{id: int, plan: int, label: string, suspended_by_us: bool, gone: bool, modules: list<string>}>>, pending: array<int, array{candidate: int, candidate_name: string, name: string, email: string}>, decisions: array<int, int|string>} */
     private $map;
+
+    /** @var array<int, true>|null the subscriptions of Plesk that name the secondary of NSP; null when it is not known */
+    private $namesSecondary;
+
+    /** @var array<int, string> the state of the subscriptions in the Esapanel, read once at the start of the run */
+    private $states = [];
+
+    /** @var int */
+    private $now;
+
+    /** @var array<string, list<string>> the subscriptions refused, by message */
+    private $refused = [];
 
     /** @var array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, errors: list<string>} */
     private $report;
@@ -49,24 +78,32 @@ class Modules_Esapanel_Sync
     {
         $this->store = $store;
         $this->connections = $connections;
+        $this->modules = new Modules_Esapanel_Modules($store);
     }
 
     /**
      * Bring the Esapanel of a connection in line with Plesk.
      *
-     * @param  array{server_guid: string, customers: array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>, subscriptions: array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>}  $plesk
+     * @param  array{server_guid: string, customers: array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>, subscriptions: array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>, name_servers?: array<int, list<string>>, name_servers_error?: string}  $plesk  name_servers: those named by the zones of each subscription, needed when NSP is active
      * @return array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, errors: list<string>}
      *
      * @throws Modules_Esapanel_Exception when the Esapanel cannot be reached at all, or was connected with another kind of account
      */
-    public function run(string $id, array $plesk): array
+    public function run(string $id, array $plesk, ?int $now = null): array
     {
+        $this->now = $now ?? time();
+        $this->refused = [];
+        $this->states = [];
+        $this->id = $id;
+        $this->modes = [];
         $this->serverResellerId = (int) $this->connections->ofReseller($id)['customer_id'];
         $this->client = $this->connections->client($id);
         $this->prefix = 'plesk:' . $plesk['server_guid'] . ':';
-        $this->map = $this->store->get('map.' . $id, []) + ['customers' => [], 'customer_info' => [], 'subscriptions' => [], 'pending' => [], 'decisions' => []];
+        $this->map = $this->modules->map($id);
         $this->report = ['at' => gmdate('c'), 'customers_created' => 0, 'subscriptions_created' => 0, 'updated' => 0, 'suspended' => 0, 'reactivated' => 0, 'pending' => 0, 'errors' => []];
-        $links = (array) $this->store->get('links.' . $id, []);
+        $links = $this->modules->links($id);
+        $this->namesSecondary = $this->namesSecondary($plesk['name_servers'] ?? null, $plesk['name_servers_error'] ?? null);
+        $this->forgetDeleted();
 
         // A customer chosen again, or removed from Plesk, has no question open any more.
         $this->map['pending'] = [];
@@ -74,31 +111,42 @@ class Modules_Esapanel_Sync
         try {
             foreach ($plesk['subscriptions'] as $subscription) {
                 try {
-                    $this->subscription($subscription, $plesk['customers'], isset($links[$subscription['plan_guid']]) ? (int) $links[$subscription['plan_guid']] : null);
+                    $this->subscription($subscription, $plesk['customers'], $links);
                 } catch (Modules_Esapanel_Exception $exception) {
                     if ($exception->stopsTheRun()) {
                         throw $exception;
                     }
 
-                    $this->report['errors'][] = $subscription['name'] . ': ' . $exception->getMessage();
+                    $this->refused[$exception->getMessage()][] = $subscription['name'];
                 }
             }
 
-            foreach ($this->map['subscriptions'] as $pleskId => $mapped) {
-                if (! isset($plesk['subscriptions'][$pleskId]) && ! $mapped['gone']) {
+            foreach ($this->map['subscriptions'] as $pleskId => $entries) {
+                if (isset($plesk['subscriptions'][$pleskId])) {
+                    continue;
+                }
+
+                foreach ($entries as $module => $mapped) {
+                    if ($mapped['gone']) {
+                        continue;
+                    }
+
                     try {
-                        $this->suspend($pleskId);
-                        $this->map['subscriptions'][$pleskId]['gone'] = true;
+                        $this->retire((int) $pleskId, (string) $module);
                     } catch (Modules_Esapanel_Exception $exception) {
-                        if ($exception->status() === 404) {
-                            unset($this->map['subscriptions'][$pleskId]);
-                        } else {
-                            $this->report['errors'][] = $mapped['label'] . ': ' . $exception->getMessage();
+                        if ($exception->stopsTheRun()) {
+                            throw $exception;
                         }
+
+                        $this->refused[$exception->getMessage()][] = $mapped['label'];
                     }
                 }
             }
         } finally {
+            foreach ($this->refused as $message => $names) {
+                $this->report['errors'][] = self::refusal((string) $message, $names);
+            }
+
             $this->report['pending'] = count($this->map['pending']);
             $this->store->set('map.' . $id, $this->map);
             $this->store->set('report.' . $id, $this->report);
@@ -133,22 +181,33 @@ class Modules_Esapanel_Sync
     }
 
     /**
+     * The subscriptions of the Esapanel for a subscription of Plesk: one for each plan chosen among the modules.
+     *
      * @param  array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}  $subscription
      * @param  array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>  $customers
+     * @param  array<string, array<string, int>>  $links
      *
      * @throws Modules_Esapanel_Exception
      */
-    private function subscription(array $subscription, array $customers, ?int $planId): void
+    private function subscription(array $subscription, array $customers, array $links): void
     {
         $pleskId = $subscription['id'];
-        $mapped = $this->map['subscriptions'][$pleskId] ?? null;
+        $wanted = $this->wanted($subscription, $links);
 
-        if ($planId === null) {
-            if ($mapped !== null && ! $mapped['gone']) {
-                $this->suspend($pleskId);
-                $this->map['subscriptions'][$pleskId]['gone'] = true;
+        foreach ($this->map['subscriptions'][$pleskId] ?? [] as $module => $mapped) {
+            if (isset($wanted[$module]) || $mapped['gone']) {
+                continue;
             }
 
+            if ($this->mode((string) $module) === 'left') {
+                // Not used from Plesk any more, or not yet: only the suspension follows.
+                $this->followSuspension($subscription, (string) $module);
+            } else {
+                $this->retire($pleskId, (string) $module);
+            }
+        }
+
+        if ($wanted === []) {
             return;
         }
 
@@ -169,13 +228,218 @@ class Modules_Esapanel_Sync
             return;
         }
 
-        if ($mapped === null || $mapped['gone']) {
-            $this->createSubscription($subscription, $customerId, $planId);
+        foreach ($wanted as $module => $want) {
+            $mapped = $this->map['subscriptions'][$pleskId][$module] ?? null;
 
-            return;
+            if ($mapped === null || $mapped['gone']) {
+                $this->createSubscription($subscription, $customerId, (string) $module, $want['plan'], $want['modules']);
+            } else {
+                $this->map['subscriptions'][$pleskId][$module]['modules'] = $want['modules'];
+                $this->align($subscription, (string) $module, $want['plan']);
+            }
+        }
+    }
+
+    /**
+     * The plans a subscription of Plesk should have in the Esapanel, by the module they are kept under: the same plan
+     * chosen for more modules is one. A subscription already there keeps its place when the modules of its plan change.
+     *
+     * @param  array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}  $subscription
+     * @param  array<string, array<string, int>>  $links
+     * @return array<string, array{plan: int, modules: list<string>}>
+     */
+    private function wanted(array $subscription, array $links): array
+    {
+        $byPlan = [];
+        $chosen = [];
+
+        foreach ($links as $module => $plans) {
+            if (isset($plans[$subscription['plan_guid']]) && $this->mode((string) $module) === 'on' && $this->uses($subscription['id'], (string) $module)) {
+                $chosen[$module] = true;
+                $byPlan[$plans[$subscription['plan_guid']]][] = (string) $module;
+            }
         }
 
-        $this->align($subscription, $planId);
+        $wanted = [];
+
+        foreach ($byPlan as $planId => $modules) {
+            sort($modules);
+            $place = $modules[0];
+
+            foreach ($this->map['subscriptions'][$subscription['id']] ?? [] as $module => $mapped) {
+                // Also kept under a module that no longer needs it: another one uses the same plan.
+                $samePlan = $mapped['plan'] === $planId && ! isset($chosen[$module]);
+
+                if (! $mapped['gone'] && (in_array($module, $modules, true) || $samePlan)) {
+                    $place = (string) $module;
+
+                    break;
+                }
+            }
+
+            $wanted[$place] = ['plan' => $planId, 'modules' => $modules];
+        }
+
+        return $wanted;
+    }
+
+    private function mode(string $module): string
+    {
+        return $this->modes[$module] ?? ($this->modes[$module] = $this->modules->mode($this->id, $module));
+    }
+
+    /**
+     * Whether a subscription of Plesk uses a module: NSP when a zone names the secondary, and for a day after the last
+     * one stopped. The modules to come will have each its own sign.
+     */
+    private function uses(int $pleskId, string $module): bool
+    {
+        if ($module !== 'nsp') {
+            return true;
+        }
+
+        if (isset($this->namesSecondary[$pleskId])) {
+            unset($this->map['unused'][$module][$pleskId]);
+
+            return true;
+        }
+
+        foreach ($this->map['subscriptions'][$pleskId] ?? [] as $mapped) {
+            if (! $mapped['gone'] && in_array($module, $mapped['modules'], true)) {
+                $since = $this->map['unused'][$module][$pleskId] ?? $this->now;
+                $this->map['unused'][$module][$pleskId] = $since;
+
+                // Past the day the time stays until the suspension succeeds (retire), so that an error does not start it again.
+                return $this->now - $since < Modules_Esapanel_Nsp::LEAVE_AFTER;
+            }
+        }
+
+        unset($this->map['unused'][$module][$pleskId]);
+
+        return false;
+    }
+
+    /**
+     * The subscriptions of Plesk with a zone that names the secondary. When the Esapanel does not tell its name, or
+     * Plesk its zones, NSP makes and suspends nothing in this run: what there is only follows the suspensions of Plesk.
+     *
+     * @param  array<int, list<string>>|null  $nameServers
+     * @param  string|null  $error  why Plesk did not give them
+     * @return array<int, true>|null
+     *
+     * @throws Modules_Esapanel_Exception when the whole run must stop
+     */
+    private function namesSecondary(?array $nameServers, ?string $error): ?array
+    {
+        if ($this->mode('nsp') !== 'on') {
+            // Switched on again, every subscription has its whole day.
+            unset($this->map['unused']['nsp']);
+
+            return null;
+        }
+
+        $name = '';
+
+        if ($nameServers === null && $error !== null) {
+            $this->report['errors'][] = 'NSP: ' . $error;
+        }
+
+        if ($nameServers !== null) {
+            try {
+                $name = (new Modules_Esapanel_Nsp($this->store, $this->connections))->secondary($this->id, $this->now)['name_server'];
+            } catch (Modules_Esapanel_Exception $exception) {
+                if ($exception->stopsTheRun()) {
+                    throw $exception;
+                }
+
+                $this->report['errors'][] = 'NSP: ' . $exception->getMessage();
+            }
+        }
+
+        if ($name === '') {
+            $this->modes['nsp'] = 'left';
+
+            return null;
+        }
+
+        return array_fill_keys(array_keys(array_filter($nameServers, function (array $named) use ($name) {
+            return in_array($name, $named, true);
+        })), true);
+    }
+
+    /**
+     * Forget the customers and subscriptions deleted in the Esapanel: they are made again when they are needed.
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function forgetDeleted(): void
+    {
+        if ($this->map['subscriptions'] !== []) {
+            $this->states = array_column($this->client->all('subscriptions'), 'status', 'id');
+
+            foreach ($this->map['subscriptions'] as $pleskId => $entries) {
+                $this->map['subscriptions'][$pleskId] = array_filter($entries, function (array $mapped) {
+                    $state = $this->states[$mapped['id']] ?? $this->stateOf('subscriptions/' . $mapped['id'], $mapped['label']);
+
+                    if ($state !== null) {
+                        $this->states[$mapped['id']] = $state;
+                    }
+
+                    return $state !== null;
+                });
+
+                if ($this->map['subscriptions'][$pleskId] === []) {
+                    unset($this->map['subscriptions'][$pleskId]);
+                }
+            }
+        }
+
+        if ($this->map['customers'] !== []) {
+            $present = array_column($this->client->all('customers'), 'id', 'id');
+
+            foreach ($this->map['customers'] as $pleskId => $customerId) {
+                if (! isset($present[$customerId]) && $this->stateOf('customers/' . $customerId, $this->map['customer_info'][$pleskId]['name'] ?? (string) $customerId) === null) {
+                    unset($this->map['customers'][$pleskId], $this->map['customer_info'][$pleskId], $this->map['decisions'][$pleskId]);
+                }
+            }
+        }
+    }
+
+    /**
+     * Something missing from a list, read by itself: a list that lost something is not enough to forget it. Its state, or
+     * null when it was deleted; UNKNOWN when it cannot be read, such as after a move to another reseller.
+     *
+     * @throws Modules_Esapanel_Exception when the whole run must stop
+     */
+    private function stateOf(string $path, string $name): ?string
+    {
+        try {
+            return (string) ($this->client->call('GET', $path)['status'] ?? self::UNKNOWN);
+        } catch (Modules_Esapanel_Exception $exception) {
+            if ($exception->status() === 404) {
+                return null;
+            }
+
+            if ($exception->stopsTheRun()) {
+                throw $exception;
+            }
+
+            $this->refused[$exception->getMessage()][] = $name;
+
+            return self::UNKNOWN;
+        }
+    }
+
+    /**
+     * One line for the subscriptions, or customers, refused for the same reason.
+     *
+     * @param  list<string>  $names
+     */
+    private static function refusal(string $message, array $names): string
+    {
+        $more = count($names) - 3;
+
+        return implode(', ', array_slice($names, 0, 3)) . ($more > 0 ? ' and ' . $more . ' more' : '') . ': ' . $message;
     }
 
     /**
@@ -312,38 +576,83 @@ class Modules_Esapanel_Sync
 
     /**
      * @param  array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}  $subscription
+     * @param  list<string>  $modules
      *
      * @throws Modules_Esapanel_Exception
      */
-    private function createSubscription(array $subscription, int $customerId, int $planId): void
+    private function createSubscription(array $subscription, int $customerId, string $module, int $planId, array $modules): void
     {
-        $reference = $this->prefix . 'subscription:' . $subscription['id'];
-        $found = $this->client->call('GET', 'subscriptions', null, ['external_ref' => $reference]);
+        $pleskId = $subscription['id'];
+        $reference = $this->prefix . 'subscription:' . $pleskId . ':' . $module;
+        $current = $this->existing($pleskId, $module, $reference);
 
-        if ($found !== []) {
-            $current = $found[0];
-            $this->map['subscriptions'][$subscription['id']] = [
+        if ($current !== null) {
+            $known = $this->map['subscriptions'][$pleskId][$module] ?? null;
+            $status = (string) ($current['status'] ?? '');
+            $this->states[(int) $current['id']] = $status;
+            // Who suspended it: what was known of it, its state only when the correspondence was lost.
+            $byUs = $known !== null && $known['id'] === (int) $current['id'] ? $known['suspended_by_us'] : $status === 'suspended';
+            $this->map['subscriptions'][$pleskId][$module] = [
                 'id' => (int) $current['id'], 'plan' => (int) ($current['service_plan']['id'] ?? 0), 'label' => (string) ($current['label'] ?? ''),
-                'suspended_by_us' => ($current['status'] ?? '') === 'suspended', 'gone' => false,
+                'suspended_by_us' => $byUs, 'gone' => false, 'modules' => $modules,
             ];
-            $this->align($subscription, $planId);
+            $this->align($subscription, $module, $planId);
 
             return;
         }
 
-        $created = $this->client->call('POST', 'subscriptions', [
-            'customer_id' => $customerId,
-            'service_plan_id' => $planId,
-            'label' => $subscription['name'],
-            'external_ref' => $reference,
-        ]);
+        try {
+            $created = $this->client->call('POST', 'subscriptions', [
+                'customer_id' => $customerId,
+                'service_plan_id' => $planId,
+                'label' => $subscription['name'],
+                'external_ref' => $reference,
+            ]);
+        } catch (Modules_Esapanel_Exception $exception) {
+            if ($exception->status() !== 422) {
+                throw $exception;
+            }
 
-        $this->map['subscriptions'][$subscription['id']] = ['id' => (int) $created['id'], 'plan' => $planId, 'label' => $subscription['name'], 'suspended_by_us' => false, 'gone' => false];
+            throw new Modules_Esapanel_Exception('not created. ' . $exception->getMessage() . ' If it is a limit of the reseller of this server, raise it or allow overselling in its subscription in the Esapanel.', 422, $exception->errors());
+        }
+
+        $this->map['subscriptions'][$pleskId][$module] = ['id' => (int) $created['id'], 'plan' => $planId, 'label' => $subscription['name'], 'suspended_by_us' => false, 'gone' => false, 'modules' => $modules];
         $this->report['subscriptions_created']++;
 
         if (! $subscription['active']) {
-            $this->suspend($subscription['id']);
+            $this->suspend($pleskId, $module);
         }
+    }
+
+    /**
+     * The subscription the Esapanel already has for a subscription of Plesk and a module. Before the 0.5.0 the reference
+     * had no module: such a subscription belongs to the modules of its plan.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function existing(int $pleskId, string $module, string $reference): ?array
+    {
+        $found = $this->client->call('GET', 'subscriptions', null, ['external_ref' => $reference]);
+
+        if ($found !== []) {
+            return $found[0];
+        }
+
+        $found = $this->client->call('GET', 'subscriptions', null, ['external_ref' => $this->prefix . 'subscription:' . $pleskId]);
+
+        if ($found === [] || ! in_array($module, $this->modules->modulesOf($this->id, (int) ($found[0]['service_plan']['id'] ?? 0)), true)) {
+            return null;
+        }
+
+        foreach ($this->map['subscriptions'][$pleskId] ?? [] as $other => $mapped) {
+            if ($other !== $module && $mapped['id'] === (int) $found[0]['id']) {
+                return null;
+            }
+        }
+
+        return $found[0];
     }
 
     /**
@@ -353,45 +662,108 @@ class Modules_Esapanel_Sync
      *
      * @throws Modules_Esapanel_Exception
      */
-    private function align(array $subscription, int $planId): void
+    private function align(array $subscription, string $module, int $planId): void
     {
         $pleskId = $subscription['id'];
-        $mapped = $this->map['subscriptions'][$pleskId];
+        $mapped = $this->map['subscriptions'][$pleskId][$module];
+
+        if (($this->states[$mapped['id']] ?? '') === self::UNKNOWN) {
+            return;
+        }
 
         if ($mapped['plan'] !== $planId) {
             $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/plan', ['service_plan_id' => $planId, 'overuse_accepted' => true]);
-            $this->map['subscriptions'][$pleskId]['plan'] = $planId;
+            $this->map['subscriptions'][$pleskId][$module]['plan'] = $planId;
             $this->report['updated']++;
         }
 
         if ($mapped['label'] !== $subscription['name']) {
             $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/services', ['label' => $subscription['name']]);
-            $this->map['subscriptions'][$pleskId]['label'] = $subscription['name'];
+            $this->map['subscriptions'][$pleskId][$module]['label'] = $subscription['name'];
             $this->report['updated']++;
         }
 
-        if (! $subscription['active'] && ! $mapped['suspended_by_us']) {
-            $this->suspend($pleskId);
-        } elseif ($subscription['active'] && $mapped['suspended_by_us']) {
-            $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'active']);
-            $this->map['subscriptions'][$pleskId]['suspended_by_us'] = false;
-            $this->report['reactivated']++;
+        $this->followSuspension($subscription, $module);
+    }
+
+    /**
+     * @param  array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}  $subscription
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function followSuspension(array $subscription, string $module): void
+    {
+        $pleskId = $subscription['id'];
+        $mapped = $this->map['subscriptions'][$pleskId][$module];
+
+        if (($this->states[$mapped['id']] ?? '') === self::UNKNOWN) {
+            return;
         }
+
+        if (! $subscription['active']) {
+            $this->suspend($pleskId, $module);
+        } elseif ($mapped['suspended_by_us']) {
+            // Changed meanwhile by the administrator of the Esapanel (disabled, or active already): it stays so.
+            if (($this->states[$mapped['id']] ?? 'suspended') === 'suspended') {
+                $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'active']);
+                $this->report['reactivated']++;
+            }
+
+            $this->map['subscriptions'][$pleskId][$module]['suspended_by_us'] = false;
+        }
+    }
+
+    /**
+     * A subscription no longer wanted: its zones leave the secondary, since a subscription suspended takes no list any
+     * more, then it is suspended. Its data stay until the administrator deletes it in the Esapanel.
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function retire(int $pleskId, string $module): void
+    {
+        $mapped = $this->map['subscriptions'][$pleskId][$module];
+
+        if (($this->states[$mapped['id']] ?? '') === self::UNKNOWN) {
+            return;
+        }
+
+        $sent = (array) ($this->store->get('nsp.' . $this->id, [])['sent'] ?? []);
+
+        if (! $mapped['suspended_by_us'] && ($sent[$mapped['id']]['zones'] ?? 0) > 0) {
+            try {
+                $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/nsp/secondary/zones', ['zones' => []]);
+            } catch (Modules_Esapanel_Exception $exception) {
+                // Without NSP any more, or suspended there: nothing to empty.
+                if (! in_array($exception->status(), [403, 404, 409], true)) {
+                    throw $exception;
+                }
+            }
+        }
+
+        $this->suspend($pleskId, $module);
+        $this->map['subscriptions'][$pleskId][$module]['gone'] = true;
+        unset($this->map['unused'][$module][$pleskId]);
     }
 
     /**
      * @throws Modules_Esapanel_Exception
      */
-    private function suspend(int $pleskId): void
+    private function suspend(int $pleskId, string $module): void
     {
-        $mapped = $this->map['subscriptions'][$pleskId];
+        $mapped = $this->map['subscriptions'][$pleskId][$module];
 
         if ($mapped['suspended_by_us']) {
             return;
         }
 
+        if (($this->states[$mapped['id']] ?? 'active') !== 'active') {
+            // Already suspended or disabled by the administrator of the Esapanel: it stays so, and is not ours to resume.
+            return;
+        }
+
         $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'suspended']);
-        $this->map['subscriptions'][$pleskId]['suspended_by_us'] = true;
+        $this->map['subscriptions'][$pleskId][$module]['suspended_by_us'] = true;
+        $this->states[$mapped['id']] = 'suspended';
         $this->report['suspended']++;
     }
 

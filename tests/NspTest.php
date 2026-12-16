@@ -239,7 +239,7 @@ function test_the_plans_read_from_the_esapanel_tell_which_subscriptions_have_nsp
     $client = (new Modules_Esapanel_Connections($s['store'], $s['esapanel']))->client($s['id']);
     Modules_Esapanel_Runner::rememberPlans($s['store'], $s['id'], $client->call('GET', 'plans'));
 
-    same([1 => ['id' => 100, 'label' => 'rossi.example']], $s['nsp']->subscriptions($s['id']));
+    same([1 => ['id' => 100, 'label' => 'rossi.example', 'suspended' => false]], $s['nsp']->subscriptions($s['id']));
 }
 
 function test_when_the_records_cannot_be_read_nothing_is_sent_and_no_zone_starts_leaving(): void
@@ -340,4 +340,18 @@ function test_switching_off_forgets_the_zones_naming_a_name_server_not_connected
 
     $s['nsp']->activate($s['id']);
     same([], $s['nsp']->state($s['id'])['unconnected'], 'activated again, the list comes back only with the next reading');
+}
+
+function test_a_subscription_suspended_gets_no_list_until_it_is_active_again(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $map = $s['store']->get('map.' . $s['id']);
+    $map['subscriptions'][1]['suspended_by_us'] = true;
+    $s['store']->set('map.' . $s['id'], $map);
+    $s['esapanel']->subscriptions[100]['status'] = 'suspended';
+    $report = $s['nsp']->run($s['id'], $s['plesk'], 1000 + Modules_Esapanel_Nsp::RESEND_AFTER);
+
+    same([0, []], [$report['sent'], $report['errors']]);
 }

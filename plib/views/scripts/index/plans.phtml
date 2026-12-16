@@ -1,5 +1,8 @@
 <?php /** @var Zend_View $this */ ?>
-<p><?php echo $this->escape($this->lmsg('plansIntro')); ?></p>
+<p><?php echo $this->escape($this->intro); ?></p>
+<?php if (! $this->offersPlans): ?>
+    <p class="hint-failed"><?php echo $this->escape($this->lmsg('noEsapanelPlans')); ?></p>
+<?php endif; ?>
 <?php if ($this->hasPlans): ?>
     <?php echo $this->form; ?>
 <?php else: ?>

@@ -1,7 +1,7 @@
 <?php
 
 /**
- * After the installation and every update: the synchronization every 5 minutes, the lists of NSP every 5 minutes.
+ * After the installation and every update the only scheduled task: the synchronization every 5 minutes, with the lists of NSP.
  */
 pm_Context::init('esapanel');
 
@@ -13,7 +13,3 @@ $task->setSchedule(['minute' => '*/5', 'hour' => '*', 'dom' => '*', 'month' => '
 $task->setCmd('sync.php');
 $scheduler->putTask($task);
 
-$task = new pm_Scheduler_Task();
-$task->setSchedule(['minute' => '*/5', 'hour' => '*', 'dom' => '*', 'month' => '*', 'dow' => '*']);
-$task->setCmd('nsp.php');
-$scheduler->putTask($task);

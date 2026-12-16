@@ -6,7 +6,8 @@
  * - Switched off until the administrator activates it.
  * - A zone goes on the secondary when Plesk serves it as primary and switched on, its zone has an NS record with the name
  *   of the secondary, and its subscription has a plan of the Esapanel with NSP: whoever writes the NS record asks for the
- *   secondary, the administrator of Plesk with the DNS template or the customer in the zone.
+ *   secondary, the administrator of Plesk with the DNS template or the customer in the zone. The subscription of the
+ *   Esapanel too is made only then (Sync).
  * - Every 5 minutes the extension reads the zones of Plesk and sends, for each subscription of the Esapanel with NSP, the
  *   whole list of its zones, with their addresses: when the list changed, again after 15 minutes when the Esapanel
  *   refused some zones, and in any case once a day. If Plesk cannot be read, nothing is sent: never half a list.
@@ -61,12 +62,15 @@ class Modules_Esapanel_Nsp
      *   names: the zones are never chained from an Esapanel to its paired secondaries, every Esapanel is connected
      *   directly (decision of 16/12/26).
      *
-     * @return array{active: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>, unconnected: array<string, list<string>>}
+     * @return array{active: bool, withdrawn: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>, unconnected: array<string, list<string>>}
      */
     public function state(string $id): array
     {
-        return (array) $this->store->get('nsp.' . $id, []) + [
-            'active' => false, 'sent' => [], 'acl_added' => [], 'secondary' => null, 'results' => [], 'report' => null,
+        // Apart from the rest, which only the run of NSP changes: the synchronization reads it too.
+        $secondary = $this->store->get('secondary.' . $id);
+
+        return ($secondary === null ? [] : ['secondary' => $secondary]) + (array) $this->store->get('nsp.' . $id, []) + [
+            'active' => false, 'withdrawn' => false, 'sent' => [], 'acl_added' => [], 'secondary' => null, 'results' => [], 'report' => null,
             'listed' => [], 'leaving' => [], 'without_plan' => [], 'without_ns' => [], 'unconnected' => [],
         ];
     }
@@ -81,10 +85,48 @@ class Modules_Esapanel_Nsp
         return in_array('nsp', $this->connections->find($id)['modules'], true);
     }
 
+    /**
+     * The secondary of an Esapanel, as it describes itself: its name, its addresses and all the name servers of that
+     * Esapanel. Read again every SECONDARY_REFRESH.
+     *
+     * @return array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    public function secondary(string $id, ?int $now = null): array
+    {
+        $now = $now ?? time();
+        $known = $this->store->get('secondary.' . $id);
+
+        if ($known !== null && $now - $known['at'] < self::SECONDARY_REFRESH) {
+            return $known;
+        }
+
+        try {
+            $server = $this->connections->client($id)->call('GET', 'nsp/secondary/server');
+        } catch (Modules_Esapanel_Exception $exception) {
+            if ($exception->status() === 404) {
+                throw new Modules_Esapanel_Exception('This Esapanel does not tell the name of its secondary DNS: update it.', 404);
+            }
+
+            throw $exception;
+        }
+
+        $secondary = [
+            'addresses' => array_values((array) ($server['addresses'] ?? [])), 'name_server' => self::normalize((string) ($server['name_server'] ?? '')),
+            'name_servers' => array_values(array_map([self::class, 'normalize'], (array) ($server['name_servers'] ?? []))),
+            'host' => (string) ($server['host'] ?? ''), 'at' => $now,
+        ];
+        $this->store->set('secondary.' . $id, $secondary);
+
+        return $secondary;
+    }
+
     public function activate(string $id): void
     {
         $state = $this->state($id);
         $state['active'] = true;
+        $state['withdrawn'] = false;
         $this->save($id, $state);
     }
 
@@ -110,7 +152,8 @@ class Modules_Esapanel_Nsp
                     try {
                         $client->call('PUT', 'subscriptions/' . (int) $subscriptionId . '/nsp/secondary/zones', ['zones' => []]);
                     } catch (Modules_Esapanel_Exception $exception) {
-                        if ($exception->status() !== 404) {
+                        // Deleted there, or suspended: its zones are off already.
+                        if (! in_array($exception->status(), [403, 404, 409], true)) {
                             throw $exception;
                         }
                     }
@@ -120,6 +163,8 @@ class Modules_Esapanel_Nsp
 
         $plesk->disallowTransfer($state['acl_added']);
         $state['active'] = false;
+        // Withdrawn, the next synchronization suspends the subscriptions too; left, they stay as they are.
+        $state['withdrawn'] = $withdraw;
         $state['acl_added'] = [];
         $state['unconnected'] = [];
 
@@ -136,17 +181,18 @@ class Modules_Esapanel_Nsp
     /**
      * The subscriptions of the Esapanel with NSP, by the id of the subscription of Plesk.
      *
-     * @return array<int, array{id: int, label: string}>
+     * @return array<int, array{id: int, label: string, suspended: bool}>
      */
     public function subscriptions(string $id): array
     {
-        $map = (array) $this->store->get('map.' . $id, []);
         $plans = (array) $this->store->get('plans.' . $id, []);
         $subscriptions = [];
 
-        foreach ((array) ($map['subscriptions'] ?? []) as $pleskId => $mapped) {
-            if (! $mapped['gone'] && in_array('nsp.dns', (array) ($plans[$mapped['plan']] ?? []), true)) {
-                $subscriptions[(int) $pleskId] = ['id' => (int) $mapped['id'], 'label' => (string) $mapped['label']];
+        foreach ((new Modules_Esapanel_Modules($this->store))->map($id)['subscriptions'] as $pleskId => $entries) {
+            foreach ($entries as $mapped) {
+                if (! $mapped['gone'] && in_array('nsp', $mapped['modules'], true) && in_array('nsp.dns', (array) ($plans[$mapped['plan']] ?? []), true)) {
+                    $subscriptions[(int) $pleskId] = ['id' => (int) $mapped['id'], 'label' => (string) $mapped['label'], 'suspended' => (bool) $mapped['suspended_by_us']];
+                }
             }
         }
 
@@ -176,30 +222,19 @@ class Modules_Esapanel_Nsp
         $subscriptions = $this->subscriptions($id);
 
         try {
-            if ($subscriptions !== [] && ($state['secondary'] === null || $now - $state['secondary']['at'] >= self::SECONDARY_REFRESH)) {
-                $server = $client->call('GET', 'subscriptions/' . reset($subscriptions)['id'] . '/nsp/secondary/server');
-                $state['secondary'] = [
-                    'addresses' => array_values((array) ($server['addresses'] ?? [])), 'name_server' => (string) ($server['name_server'] ?? ''),
-                    // An Esapanel before 1.1 does not give them: then nothing is told.
-                    'name_servers' => array_values(array_map([self::class, 'normalize'], (array) ($server['name_servers'] ?? []))),
-                    'host' => (string) ($server['host'] ?? ''), 'at' => $now,
-                ];
-            }
-
-            $nameServer = self::normalize((string) ($state['secondary']['name_server'] ?? ''));
+            $state['secondary'] = $this->secondary($id, $now);
+            $nameServer = $state['secondary']['name_server'];
             $domains = $plesk->domains();
             $servers = $nameServer === '' ? [] : $plesk->nameServers($domains);
 
-            if ($state['secondary'] !== null) {
-                $missing = array_values(array_diff($state['secondary']['addresses'], $plesk->transferAddresses()));
-                $plesk->allowTransfer($missing);
-                $state['acl_added'] = array_values(array_unique(array_merge($state['acl_added'], $missing)));
-            }
+            $missing = array_values(array_diff($state['secondary']['addresses'], $plesk->transferAddresses()));
+            $plesk->allowTransfer($missing);
+            $state['acl_added'] = array_values(array_unique(array_merge($state['acl_added'], $missing)));
 
             $lists = [];
 
             foreach ($subscriptions as $subscription) {
-                $lists[$subscription['id']] = ['zones' => [], 'addresses' => []];
+                $lists[$subscription['id']] = ['zones' => [], 'addresses' => [], 'suspended' => $subscription['suspended']];
             }
 
             $listed = [];
@@ -242,7 +277,7 @@ class Modules_Esapanel_Nsp
             $state['leaving'] = $leaving;
             $state['without_plan'] = $withoutPlan;
             $state['without_ns'] = $withoutNs;
-            $state['unconnected'] = $this->unconnected($id, $nameServer, (array) ($state['secondary']['name_servers'] ?? []), $servers);
+            $state['unconnected'] = $this->unconnected($id, $nameServer, $state['secondary']['name_servers'], $servers);
 
             // A subscription that no longer has NSP gets an empty list once, so its zones are switched off.
             foreach ($state['sent'] as $subscriptionId => $sent) {
@@ -252,6 +287,11 @@ class Modules_Esapanel_Nsp
             }
 
             foreach ($lists as $subscriptionId => $list) {
+                if (! empty($list['suspended'])) {
+                    // The Esapanel takes no list for a subscription suspended: it goes when it is active again.
+                    continue;
+                }
+
                 sort($list['zones']);
                 $addresses = array_keys($list['addresses']);
                 sort($addresses);
@@ -290,8 +330,11 @@ class Modules_Esapanel_Nsp
                         throw $exception;
                     }
 
-                    if (! empty($list['last']) && in_array($exception->status(), [403, 404], true)) {
-                        unset($state['sent'][$subscriptionId]);
+                    if (! empty($list['last']) && in_array($exception->status(), [403, 404, 409], true)) {
+                        // Deleted there, or suspended: the synchronization emptied its list before suspending it.
+                        unset($state['sent'][$subscriptionId], $state['results'][$subscriptionId]);
+
+                        continue;
                     }
 
                     $state['results'][$subscriptionId] = ['at' => $now, 'refused' => [], 'error' => $exception->getMessage()];
@@ -370,6 +413,7 @@ class Modules_Esapanel_Nsp
      */
     private function save(string $id, array $state): void
     {
+        unset($state['secondary']);
         $this->store->set('nsp.' . $id, $state);
     }
 }
