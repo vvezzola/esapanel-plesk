@@ -4,7 +4,8 @@
  * Plesk commands, the Esapanel follows: the subscriptions of Plesk with a linked service plan get their subscription
  * in the Esapanel, with the linked plan, under the same customer. The extension keeps the correspondence; in the
  * Esapanel every object carries a reference to the Plesk object (`external_ref`), so that a lost correspondence is
- * found again instead of creating a double.
+ * found again instead of creating a double. The reference is enough: an Idempotency-Key would bring back for a day a
+ * refusal whose cause the administrator has already removed.
  *
  * - A customer of Plesk with the email of a customer that the Esapanel already has is not created: the administrator
  *   chooses whether to link it to that customer or to create a new one.
@@ -241,7 +242,7 @@ class Modules_Esapanel_Sync
             $body['password_confirmation'] = $password;
         }
 
-        $created = $this->client->call('POST', 'customers', $body, [], $reference);
+        $created = $this->client->call('POST', 'customers', $body);
         $this->report['customers_created']++;
 
         return $this->remember($customer, (int) $created['id']);
@@ -332,7 +333,7 @@ class Modules_Esapanel_Sync
             'service_plan_id' => $planId,
             'label' => $subscription['name'],
             'external_ref' => $reference,
-        ], [], $reference);
+        ]);
 
         $this->map['subscriptions'][$subscription['id']] = ['id' => (int) $created['id'], 'plan' => $planId, 'label' => $subscription['name'], 'suspended_by_us' => false, 'gone' => false];
         $this->report['subscriptions_created']++;

@@ -255,6 +255,18 @@ function test_a_refusal_for_one_subscription_does_not_stop_the_others(): void
     same(1, $report['subscriptions_created'], 'bianchi.example created anyway');
 }
 
+function test_a_creation_refused_succeeds_at_the_next_run_once_its_cause_is_removed(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->refusal = 'The reseller has no reseller plan.';
+    same(['rossi.example: The Esapanel answered 422: The reseller has no reseller plan.'], $s['sync']->run($s['id'], $s['plesk'])['errors']);
+
+    $s['esapanel']->refusal = null;
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same([1, 1, []], [$report['customers_created'], $report['subscriptions_created'], $report['errors']]);
+}
+
 function test_an_esapanel_that_does_not_answer_stops_the_run(): void
 {
     $s = sync_setup();

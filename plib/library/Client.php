@@ -68,17 +68,13 @@ class Modules_Esapanel_Client
      *
      * @throws Modules_Esapanel_Exception
      */
-    public function call(string $method, string $path, ?array $body = null, array $query = [], ?string $idempotencyKey = null): array
+    public function call(string $method, string $path, ?array $body = null, array $query = []): array
     {
         $url = $this->url . '/api/v1/' . ltrim($path, '/') . ($query === [] ? '' : '?' . http_build_query($query));
         $headers = ['Authorization: Bearer ' . $this->key, 'Accept: application/json'];
 
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
-        }
-
-        if ($idempotencyKey !== null) {
-            $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
         }
 
         [$status, $answer] = call_user_func($this->transport, $method, $url, $headers, $body === null ? null : json_encode($body));

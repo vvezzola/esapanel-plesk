@@ -19,7 +19,7 @@ The modules come one at a time:
 
 ## Connect an Esapanel
 
-1. In the Esapanel, the administrator creates a **reseller for the Plesk server**, with the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
+1. In the Esapanel, the administrator creates a **reseller for the Plesk server** with a reseller plan (without it the reseller can have no customers) and the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
 2. In Plesk, open **Extensions › Esapanel › Connect an Esapanel** and write the address of the Esapanel and the key. The key is kept encrypted.
 3. Link the service plans of Plesk, those of the administrator and those of the resellers, to the plans of the Esapanel.
 
