@@ -283,3 +283,61 @@ function test_after_leaving_the_zones_a_subscription_left_without_zones_gets_its
 
     same([], $s['esapanel']->zones[100]['zones']);
 }
+
+function test_a_zone_naming_a_name_server_of_the_esapanel_not_connected_here_is_told(): void
+{
+    $s = nsp_setup();
+    $s['esapanel']->nameServers = ['ns2.example.net', 'NS3.Example.net.'];
+    $s['plesk']->add('bianchi.example', 1, ['ns2.example.net', 'ns3.example.net']);
+    $s['plesk']->add('verdi.example', 1, ['ns3.example.net']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+    $state = $s['nsp']->state($s['id']);
+
+    same(['bianchi.example' => ['ns3.example.net'], 'verdi.example' => ['ns3.example.net']], $state['unconnected']);
+    same(['zones' => ['bianchi.example', 'rossi.example'], 'addresses' => ['203.0.113.10']], $s['esapanel']->zones[100], 'only the zones naming its secondary are sent');
+    same(true, in_array('verdi.example', $state['without_ns'], true));
+}
+
+function test_a_name_server_connected_directly_with_nsp_active_is_not_told(): void
+{
+    $s = nsp_setup();
+    $s['plesk']->add('verdi.example', 1, ['ns3.example.net']);
+    $other = (new Modules_Esapanel_Connections($s['store'], $s['esapanel']))->connect('https://ns3.example.net', 'key')['id'];
+    $s['store']->set('nsp.' . $other, ['active' => true, 'secondary' => ['addresses' => ['198.51.100.54'], 'name_server' => 'ns3.example.net', 'name_servers' => ['ns3.example.net'], 'host' => 'ns3', 'at' => 0]]);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+
+    same([], $s['nsp']->state($s['id'])['unconnected']);
+
+    $s['store']->set('nsp.' . $other, ['active' => false, 'secondary' => ['addresses' => ['198.51.100.54'], 'name_server' => 'ns3.example.net', 'name_servers' => ['ns3.example.net'], 'host' => 'ns3', 'at' => 0]]);
+    $s['nsp']->run($s['id'], $s['plesk']);
+
+    same(['verdi.example' => ['ns3.example.net']], $s['nsp']->state($s['id'])['unconnected'], 'connected but with NSP off, it does not take them');
+}
+
+function test_an_esapanel_that_does_not_give_its_name_servers_tells_nothing(): void
+{
+    $s = nsp_setup();
+    $s['esapanel']->nameServers = [];
+    $s['plesk']->add('verdi.example', 1, ['ns3.example.net']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+
+    same([], $s['nsp']->state($s['id'])['unconnected']);
+}
+
+function test_switching_off_forgets_the_zones_naming_a_name_server_not_connected(): void
+{
+    $s = nsp_setup();
+    $s['plesk']->add('verdi.example', 1, ['ns3.example.net']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+    same(['verdi.example' => ['ns3.example.net']], $s['nsp']->state($s['id'])['unconnected']);
+
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+    same([], $s['nsp']->state($s['id'])['unconnected']);
+
+    $s['nsp']->activate($s['id']);
+    same([], $s['nsp']->state($s['id'])['unconnected'], 'activated again, the list comes back only with the next reading');
+}

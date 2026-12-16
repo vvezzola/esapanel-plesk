@@ -93,6 +93,16 @@ $nameServer = (string) ($state['secondary']['name_server'] ?? '');
         <p><?php echo $this->escape(implode(', ', $state['without_plan'])); ?></p>
     <?php endif; ?>
 
+    <?php if ($state['unconnected'] !== []): ?>
+        <h3 class="hint-failed"><?php echo $this->escape($this->lmsg('nspUnconnectedCount', ['count' => count($state['unconnected'])])); ?></h3>
+        <p><?php echo $this->escape($this->lmsg('nspUnconnected')); ?></p>
+        <ul>
+            <?php foreach ($state['unconnected'] as $zone => $names): ?>
+                <li><?php echo $this->escape($zone); ?>: <?php echo $this->escape(implode(', ', $names)); ?></li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
+
     <?php if ($state['without_ns'] !== []): ?>
         <details>
             <summary><?php echo $this->escape($this->lmsg('nspWithoutNs')); ?> (<?php echo count($state['without_ns']); ?>)</summary>

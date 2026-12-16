@@ -267,6 +267,7 @@ class IndexController extends pm_Controller_Action
                 'leaving' => count($state['leaving']),
                 'refused' => count(Modules_Esapanel_Nsp::refused($state)),
                 'without_plan' => count($state['without_plan']),
+                'unconnected' => $state['active'] ? count($state['unconnected']) : 0,
                 'report' => $state['report'],
             ];
         }

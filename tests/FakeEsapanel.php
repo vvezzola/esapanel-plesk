@@ -7,6 +7,9 @@
 class FakeEsapanel
 {
     /** @var array<string, mixed> */
+    /** @var list<string> all the name servers of the Esapanel, the first one its own */
+    public $nameServers = ['ns2.example.net', 'ns3.example.net'];
+
     public $me = [
         'id' => 4, 'username' => 'api-plesk', 'role' => 'hosting_panel',
         'customer' => ['id' => 1, 'name' => 'Provider', 'tier' => 'admin'],
@@ -145,7 +148,7 @@ class FakeEsapanel
             }
 
             if ($match[2] === 'server') {
-                return $this->ok(['host' => 'ns.example.net', 'name_server' => 'ns2.example.net', 'addresses' => ['198.51.100.53'], 'primary' => null]);
+                return $this->ok(['host' => 'ns.example.net', 'name_server' => 'ns2.example.net', 'name_servers' => $this->nameServers, 'addresses' => ['198.51.100.53'], 'primary' => null]);
             }
 
             if ($method === 'PUT') {

@@ -55,15 +55,19 @@ class Modules_Esapanel_Nsp
      * - listed: the zones in the lists, with the id of their subscription of the Esapanel and its label;
      * - leaving: the zones whose NS record went away, with the time it was first missed;
      * - without_plan: the zones with the NS record whose subscription has no plan with NSP;
-     * - without_ns: the zones of the subscriptions with NSP that lack the NS record.
+     * - without_ns: the zones of the subscriptions with NSP that lack the NS record;
+     * - unconnected: the zones whose NS records name a name server of this Esapanel that does not take the zones from
+     *   this Plesk (not its secondary, nor the secondary of another Esapanel connected here with NSP active), with those
+     *   names: the zones are never chained from an Esapanel to its paired secondaries, every Esapanel is connected
+     *   directly (decision of 16/12/26).
      *
-     * @return array{active: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>}
+     * @return array{active: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>, unconnected: array<string, list<string>>}
      */
     public function state(string $id): array
     {
         return (array) $this->store->get('nsp.' . $id, []) + [
             'active' => false, 'sent' => [], 'acl_added' => [], 'secondary' => null, 'results' => [], 'report' => null,
-            'listed' => [], 'leaving' => [], 'without_plan' => [], 'without_ns' => [],
+            'listed' => [], 'leaving' => [], 'without_plan' => [], 'without_ns' => [], 'unconnected' => [],
         ];
     }
 
@@ -117,6 +121,7 @@ class Modules_Esapanel_Nsp
         $plesk->disallowTransfer($state['acl_added']);
         $state['active'] = false;
         $state['acl_added'] = [];
+        $state['unconnected'] = [];
 
         if ($withdraw) {
             $state['sent'] = [];
@@ -174,11 +179,13 @@ class Modules_Esapanel_Nsp
                 $server = $client->call('GET', 'subscriptions/' . reset($subscriptions)['id'] . '/nsp/secondary/server');
                 $state['secondary'] = [
                     'addresses' => array_values((array) ($server['addresses'] ?? [])), 'name_server' => (string) ($server['name_server'] ?? ''),
+                    // An Esapanel before 1.1 does not give them: then nothing is told.
+                    'name_servers' => array_values(array_map([self::class, 'normalize'], (array) ($server['name_servers'] ?? []))),
                     'host' => (string) ($server['host'] ?? ''), 'at' => $now,
                 ];
             }
 
-            $nameServer = strtolower(rtrim((string) ($state['secondary']['name_server'] ?? ''), '.'));
+            $nameServer = self::normalize((string) ($state['secondary']['name_server'] ?? ''));
             $domains = $plesk->domains();
             $servers = $nameServer === '' ? [] : $plesk->nameServers($domains);
 
@@ -234,6 +241,7 @@ class Modules_Esapanel_Nsp
             $state['leaving'] = $leaving;
             $state['without_plan'] = $withoutPlan;
             $state['without_ns'] = $withoutNs;
+            $state['unconnected'] = $this->unconnected($id, $nameServer, (array) ($state['secondary']['name_servers'] ?? []), $servers);
 
             // A subscription that no longer has NSP gets an empty list once, so its zones are switched off.
             foreach ($state['sent'] as $subscriptionId => $sent) {
@@ -314,6 +322,46 @@ class Modules_Esapanel_Nsp
         }
 
         return $refused;
+    }
+
+    /**
+     * The zones that name a name server of this Esapanel that does not take their zones from this Plesk, with those names.
+     *
+     * @param  list<string>  $esapanelNames  all the name servers of this Esapanel
+     * @param  array<string, list<string>>  $servers  the NS records of the zones of Plesk
+     * @return array<string, list<string>>
+     */
+    private function unconnected(string $id, string $nameServer, array $esapanelNames, array $servers): array
+    {
+        $direct = [$nameServer];
+
+        foreach (array_keys($this->connections->all()) as $other) {
+            $state = $this->state((string) $other);
+
+            if ((string) $other !== $id && $state['active'] && $state['secondary'] !== null) {
+                $direct[] = self::normalize((string) $state['secondary']['name_server']);
+            }
+        }
+
+        $notDirect = array_values(array_diff($esapanelNames, $direct));
+        $unconnected = [];
+
+        foreach ($servers as $zone => $names) {
+            $named = array_values(array_intersect($notDirect, $names));
+
+            if ($named !== []) {
+                $unconnected[(string) $zone] = $named;
+            }
+        }
+
+        ksort($unconnected);
+
+        return $unconnected;
+    }
+
+    private static function normalize(string $name): string
+    {
+        return strtolower(rtrim(trim($name), '.'));
     }
 
     /**
