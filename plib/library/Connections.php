@@ -30,7 +30,7 @@ class Modules_Esapanel_Connections
     /**
      * The connections, by id.
      *
-     * @return array<string, array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}>
+     * @return array<string, array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}>
      */
     public function all(): array
     {
@@ -38,7 +38,7 @@ class Modules_Esapanel_Connections
     }
 
     /**
-     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
      *
      * @throws Modules_Esapanel_Exception
      */
@@ -74,7 +74,7 @@ class Modules_Esapanel_Connections
      * Try the address and the key, and keep them: the account must be of the reseller that the administrator of the
      * Esapanel created for this Plesk server, and must be able to manage customers and subscriptions.
      *
-     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
      *
      * @throws Modules_Esapanel_Exception
      */
@@ -120,6 +120,7 @@ class Modules_Esapanel_Connections
             'account_id' => (int) $me['id'],
             'customer_id' => (int) $me['customer']['id'],
             'customer_name' => (string) ($me['customer']['name'] ?? ''),
+            'tier' => 'reseller',
             'modules' => $modules,
             'connected_at' => gmdate('c'),
         ];

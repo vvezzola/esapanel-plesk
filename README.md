@@ -34,6 +34,8 @@ New customers cannot sign in to the Esapanel unless the setting **Customers can 
 
 The subscriptions of the administrator of Plesk become own subscriptions of the reseller of the server (Esapanel 1.1 or later).
 
+An Esapanel connected before version 0.4.0, with an account of its administrator, is no longer synchronized: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
+
 ## Secondary DNS (NSP)
 
 For the subscriptions whose plan in the Esapanel has the service Secondary DNS:

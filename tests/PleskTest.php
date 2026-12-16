@@ -81,3 +81,17 @@ function test_the_plans_of_a_reseller_that_cannot_be_read_stop_the_reading(): vo
         $plesk->plans();
     }, 'Permission denied');
 }
+
+function test_a_subscription_that_cannot_be_read_stops_the_reading_instead_of_looking_removed(): void
+{
+    $plesk = plesk_with_a_reseller();
+    $request = '<webspace><get><filter/><dataset><gen_info/><subscriptions/></dataset></get></webspace>';
+    pm_ApiRpc::$answers[$request] = '<webspace><get><result><status>error</status><errcode>1023</errcode><errtext>Internal error</errtext></result></get></webspace>';
+
+    fails(function () use ($plesk) {
+        $plesk->subscriptions();
+    }, 'Internal error');
+
+    pm_ApiRpc::$answers[$request] = '<webspace><get><result><status>error</status><errcode>1013</errcode><errtext>Not found</errtext></result></get></webspace>';
+    same([], $plesk->subscriptions(), 'none at all is not an error');
+}

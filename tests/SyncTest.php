@@ -267,6 +267,19 @@ function test_a_creation_refused_succeeds_at_the_next_run_once_its_cause_is_remo
     same([1, 1, []], [$report['customers_created'], $report['subscriptions_created'], $report['errors']]);
 }
 
+function test_a_connection_made_with_an_account_of_the_administrator_is_not_synchronized(): void
+{
+    $s = sync_setup();
+    $connections = $s['store']->get('connections');
+    unset($connections[$s['id']]['tier']);
+    $s['store']->set('connections', $connections);
+
+    fails(function () use ($s) {
+        $s['sync']->run($s['id'], $s['plesk']);
+    }, 'connect it again with the account of the reseller');
+    same([], posts($s['esapanel']));
+}
+
 function test_an_esapanel_that_does_not_answer_stops_the_run(): void
 {
     $s = sync_setup();

@@ -116,18 +116,23 @@ class Modules_Esapanel_Plesk
     }
 
     /**
-     * The subscriptions (webspaces), with the plan they follow: none when the subscription is custom.
+     * The subscriptions (webspaces), with the plan they follow: none when the subscription is custom. One that cannot be
+     * read stops the whole reading: left out, it would look removed from Plesk and be suspended in the Esapanel.
      *
      * @return array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>
+     *
+     * @throws Modules_Esapanel_Exception
      */
     public function subscriptions(): array
     {
         $subscriptions = [];
 
         foreach ($this->call('<webspace><get><filter/><dataset><gen_info/><subscriptions/></dataset></get></webspace>')->webspace->get->result as $result) {
-            if ((string) $result->status !== 'ok') {
+            if ($this->nothingFound($result)) {
                 continue;
             }
+
+            $this->ok($result);
 
             $info = $result->data->gen_info;
             $subscriptions[(int) $result->id] = [
