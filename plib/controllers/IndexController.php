@@ -54,7 +54,7 @@ class IndexController extends pm_Controller_Action
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             $this->store->set('settings', ['customer_access' => (bool) $form->getValue('customer_access')] + $settings);
             $this->_status->addMessage('info', $this->lmsg('saved'));
-            $this->_helper->redirector('index');
+            $this->leave('index');
         }
 
         $this->view->rows = $rows;
@@ -79,9 +79,9 @@ class IndexController extends pm_Controller_Action
             try {
                 $connection = $this->connections->connect((string) $form->getValue('url'), (string) $form->getValue('key'));
                 $this->_status->addMessage('info', $this->lmsg('connected', ['url' => $connection['url']]));
-                $this->_helper->redirector('plans', 'index', null, ['id' => $connection['id']]);
+                $this->leave('plans', ['id' => $connection['id']]);
             } catch (Modules_Esapanel_Exception $exception) {
-                $this->_status->addMessage('error', $exception->getMessage());
+                $this->refuse($exception->getMessage());
             }
         }
 
@@ -103,7 +103,7 @@ class IndexController extends pm_Controller_Action
             $pleskPlans = (new Modules_Esapanel_Plesk())->plans();
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
-            $this->_helper->redirector('index');
+            $this->leave('index');
 
             return;
         }
@@ -142,7 +142,7 @@ class IndexController extends pm_Controller_Action
 
             $this->store->set('links.' . $id, $chosen);
             $this->_status->addMessage('info', $this->lmsg('plansSaved'));
-            $this->_helper->redirector('index');
+            $this->leave('index');
         }
 
         $this->view->pageTitle = $this->lmsg('plansTitle', ['url' => $connection['url']]);
@@ -184,7 +184,7 @@ class IndexController extends pm_Controller_Action
             }
 
             $this->_status->addMessage('info', $this->lmsg('choicesSaved'));
-            $this->_helper->redirector('index');
+            $this->leave('index');
         }
 
         $this->view->pageTitle = $this->lmsg('pendingTitle');
@@ -203,7 +203,7 @@ class IndexController extends pm_Controller_Action
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             $results = Modules_Esapanel_Runner::runAll();
             $this->_status->addMessage($results === null ? 'warning' : 'info', $this->lmsg($results === null ? 'syncBusy' : 'syncDone'));
-            $this->_helper->redirector('index');
+            $this->leave('index');
         }
 
         $this->view->pageTitle = $this->lmsg('syncNow');
@@ -220,14 +220,14 @@ class IndexController extends pm_Controller_Action
         try {
             $connection = $this->connections->find($id);
         } catch (Modules_Esapanel_Exception $exception) {
-            $this->_helper->redirector('index');
+            $this->leave('index');
 
             return;
         }
 
         if ((new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active']) {
             $this->_status->addMessage('warning', $this->lmsg('nspFirst'));
-            $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+            $this->leave('nsp', ['id' => $id]);
 
             return;
         }
@@ -238,7 +238,7 @@ class IndexController extends pm_Controller_Action
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             $this->connections->disconnect($id);
             $this->_status->addMessage('info', $this->lmsg('disconnected', ['url' => $connection['url']]));
-            $this->_helper->redirector('index');
+            $this->leave('index');
         }
 
         $this->view->pageTitle = $this->lmsg('disconnectTitle', ['url' => $connection['url']]);
@@ -292,7 +292,7 @@ class IndexController extends pm_Controller_Action
             }
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
-            $this->_helper->redirector('index');
+            $this->leave('index');
 
             return;
         }
@@ -314,9 +314,9 @@ class IndexController extends pm_Controller_Action
                     // The first reading at once: the page shows the zones found.
                     Modules_Esapanel_Runner::runNsp(true);
                     $this->_status->addMessage('info', $this->lmsg('nspActivated'));
-                    $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+                    $this->leave('nsp', ['id' => $id]);
                 } catch (Modules_Esapanel_Exception $exception) {
-                    $this->_status->addMessage('error', $exception->getMessage());
+                    $this->refuse($exception->getMessage());
                 }
             }
 
@@ -377,13 +377,36 @@ class IndexController extends pm_Controller_Action
                     $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
                 });
                 $this->_status->addMessage('info', $this->lmsg('nspDeactivated'));
-                $this->_helper->redirector('secondaries');
+                $this->leave('secondaries');
             } catch (Modules_Esapanel_Exception $exception) {
-                $this->_status->addMessage('error', $exception->getMessage());
+                $this->refuse($exception->getMessage());
             }
         }
 
         $this->view->pageTitle = $this->lmsg('nspOffTitle');
         $this->view->form = $form;
+    }
+
+    /**
+     * Go to another page of the extension. Plesk sends its forms with AJAX and goes where the JSON answer says: an
+     * ordinary redirect would be followed unseen, and the page would stay as it is.
+     *
+     * @param  array<string, string>  $params
+     */
+    private function leave(string $action, array $params = []): void
+    {
+        if ($this->getRequest()->isPost()) {
+            $this->_helper->json(['redirect' => pm_Context::getActionUrl('index', $action) . ($params === [] ? '' : '?' . http_build_query($params))]);
+        }
+
+        $this->_helper->redirector($action, 'index', null, $params);
+    }
+
+    /**
+     * Refuse a form, with the reason: the page stays with what the administrator wrote.
+     */
+    private function refuse(string $message): void
+    {
+        $this->_helper->json(['status' => 'error', 'statusMessages' => [['status' => 'error', 'content' => htmlspecialchars($message, ENT_NOQUOTES)]]]);
     }
 }
