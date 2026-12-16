@@ -119,3 +119,17 @@ function test_a_plan_shared_with_another_module_stays_one_subscription_when_nsp_
     same([[20, 'active']], plans_and_states($s), 'the other module still uses it');
     same([], (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->subscriptions($s['id']));
 }
+
+function test_a_subscription_disabled_in_the_esapanel_stays_as_its_administrator_left_it(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['esapanel']->subscriptions[$subscriptionId]['status'] = 'disabled';
+
+    foreach ([false, true] as $active) {
+        $s['plesk']['subscriptions'][1]['active'] = $active;
+        $s['sync']->run($s['id'], $s['plesk']);
+        same(['disabled'], states($s));
+    }
+}

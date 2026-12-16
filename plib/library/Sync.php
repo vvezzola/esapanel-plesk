@@ -57,6 +57,9 @@ class Modules_Esapanel_Sync
     /** @var array<int, true>|null the subscriptions of Plesk that name the secondary of NSP; null when it is not known */
     private $namesSecondary;
 
+    /** @var array<int, string> the state of the subscriptions in the Esapanel, read once at the start of the run */
+    private $states = [];
+
     /** @var int */
     private $now;
 
@@ -85,6 +88,7 @@ class Modules_Esapanel_Sync
     {
         $this->now = $now ?? time();
         $this->refused = [];
+        $this->states = [];
         $this->id = $id;
         $this->modes = [];
         $this->serverResellerId = (int) $this->connections->ofReseller($id)['customer_id'];
@@ -359,11 +363,11 @@ class Modules_Esapanel_Sync
     private function forgetDeleted(): void
     {
         if ($this->map['subscriptions'] !== []) {
-            $present = array_column($this->client->all('subscriptions'), 'id', 'id');
+            $this->states = array_column($this->client->all('subscriptions'), 'status', 'id');
 
             foreach ($this->map['subscriptions'] as $pleskId => $entries) {
-                $this->map['subscriptions'][$pleskId] = array_filter($entries, function (array $mapped) use ($present) {
-                    return isset($present[$mapped['id']]);
+                $this->map['subscriptions'][$pleskId] = array_filter($entries, function (array $mapped) {
+                    return isset($this->states[$mapped['id']]);
                 });
 
                 if ($this->map['subscriptions'][$pleskId] === []) {
@@ -687,6 +691,11 @@ class Modules_Esapanel_Sync
         $mapped = $this->map['subscriptions'][$pleskId][$module];
 
         if ($mapped['suspended_by_us']) {
+            return;
+        }
+
+        if (($this->states[$mapped['id']] ?? 'active') !== 'active') {
+            // Already suspended or disabled by the administrator of the Esapanel: it stays so, and is not ours to resume.
             return;
         }
 
