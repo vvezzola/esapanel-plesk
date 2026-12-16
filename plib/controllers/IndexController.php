@@ -273,9 +273,15 @@ class IndexController extends pm_Controller_Action
             $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getBaseUrl()]);
 
             if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
-                $nsp->activate($id);
-                $this->_status->addMessage('info', $this->lmsg('nspActivated'));
-                $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+                try {
+                    Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
+                        $nsp->activate($id);
+                    });
+                    $this->_status->addMessage('info', $this->lmsg('nspActivated'));
+                    $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+                } catch (Modules_Esapanel_Exception $exception) {
+                    $this->_status->addMessage('error', $exception->getMessage());
+                }
             }
 
             $this->view->form = $form;
@@ -310,16 +316,29 @@ class IndexController extends pm_Controller_Action
 
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             // The choices of domains not shown now (another subscription, a zone switched off) stay as they were.
-            $kept = array_diff(array_keys($state['chosen']), array_keys($options));
-            $nsp->choose($id, array_merge($kept, array_values((array) $form->getValue('domains'))), (bool) $form->getValue('auto_add'));
-            Modules_Esapanel_Runner::runNsp();
-            $this->_status->addMessage('info', $this->lmsg('nspSaved'));
-            $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+            try {
+                Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id, $options, $form) {
+                    // Read again under the lock: a run may have chosen new domains by themselves meanwhile.
+                    $kept = array_diff(array_keys($nsp->state($id)['chosen']), array_keys($options));
+                    $nsp->choose($id, array_merge($kept, array_values((array) $form->getValue('domains'))), (bool) $form->getValue('auto_add'));
+                });
+                Modules_Esapanel_Runner::runNsp(true);
+                $this->_status->addMessage('info', $this->lmsg('nspSaved'));
+                $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('error', $exception->getMessage());
+            }
         }
 
         // The state of each zone on the secondary, and the zones without the name server of the secondary.
         $zones = [];
-        $client = $this->connections->client($id);
+
+        try {
+            $client = $this->connections->client($id);
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('warning', $exception->getMessage());
+            $subscriptions = [];
+        }
 
         foreach ($subscriptions as $subscription) {
             try {
@@ -372,7 +391,9 @@ class IndexController extends pm_Controller_Action
 
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             try {
-                $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
+                Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id, $form) {
+                    $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
+                });
                 $this->_status->addMessage('info', $this->lmsg('nspDeactivated'));
                 $this->_helper->redirector('index');
             } catch (Modules_Esapanel_Exception $exception) {

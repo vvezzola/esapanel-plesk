@@ -19,6 +19,9 @@ class FakeEsapanel
     /** @var array<int, array<string, mixed>> */
     public $subscriptions = [];
 
+    /** @var list<array<string, mixed>> the plans, as GET plans gives them */
+    public $plans = [];
+
     /** @var list<string> */
     public $calls = [];
 
@@ -56,6 +59,10 @@ class FakeEsapanel
 
         if ($method === 'GET' && $path === 'server/modules') {
             return $this->ok([['code' => 'nsp', 'active' => true, 'sellable' => true], ['code' => 'lsp', 'active' => false, 'sellable' => false]]);
+        }
+
+        if ($method === 'GET' && $path === 'plans') {
+            return $this->ok($this->plans);
         }
 
         if ($method === 'GET' && $path === 'customers') {

@@ -141,6 +141,57 @@ function test_the_zones_refused_by_the_esapanel_are_kept_for_the_page(): void
     same([['zone' => 'shop.rossi.example', 'reason' => 'another primary has it']], $s['nsp']->state($s['id'])['results'][100]['refused']);
 }
 
+function test_a_list_with_refused_zones_is_sent_again_after_15_minutes(): void
+{
+    $s = nsp_setup();
+    $s['esapanel']->taken = ['shop.rossi.example'];
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->choose($s['id'], ['rossi.example', 'shop.rossi.example'], false);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['esapanel']->taken = [];
+
+    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1000 + Modules_Esapanel_Nsp::RETRY_REFUSED)['sent']);
+    same([], $s['nsp']->state($s['id'])['results'][100]['refused']);
+    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1000 + 2 * Modules_Esapanel_Nsp::RETRY_REFUSED)['sent'], 'accepted: once a day again');
+}
+
+function test_a_changed_address_sends_the_list_again(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->choose($s['id'], ['rossi.example'], false);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']->domains['rossi.example']['address'] = '203.0.113.20';
+
+    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+    same(['203.0.113.20'], $s['esapanel']->zones[100]['addresses']);
+}
+
+function test_saving_the_choice_sends_the_lists_again_even_unchanged(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->choose($s['id'], ['rossi.example'], false);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->choose($s['id'], ['rossi.example'], false);
+
+    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+}
+
+function test_the_plans_read_from_the_esapanel_tell_which_subscriptions_have_nsp(): void
+{
+    $s = nsp_setup();
+    $s['esapanel']->plans = [
+        ['id' => 6, 'label' => 'DNS', 'type' => 'client', 'services' => [['code' => 'nsp.dns', 'limits' => []]]],
+        ['id' => 3, 'label' => 'Syslog', 'type' => 'client', 'services' => [['code' => 'csp.syslog', 'limits' => []]]],
+    ];
+    $client = (new Modules_Esapanel_Connections($s['store'], $s['esapanel']))->client($s['id']);
+    Modules_Esapanel_Runner::rememberPlans($s['store'], $s['id'], $client->call('GET', 'plans'));
+
+    same([1 => ['id' => 100, 'label' => 'rossi.example']], $s['nsp']->subscriptions($s['id']));
+}
+
 function test_a_subscription_that_loses_nsp_gets_an_empty_list_once(): void
 {
     $s = nsp_setup();

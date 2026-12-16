@@ -5,8 +5,9 @@
  *
  * - Switched off until the administrator activates it; activating it puts no domain on the secondary.
  * - Every minute the extension reads the zones of Plesk and sends, for each subscription of the Esapanel with NSP, the
- *   whole list of its chosen domains whose zone Plesk serves as primary and switched on: only when the list changed,
- *   and in any case once a day. If Plesk cannot be read, nothing is sent: never half a list.
+ *   whole list of its chosen domains whose zone Plesk serves as primary and switched on, with their addresses: when
+ *   the list changed, when the administrator saves the choice, again after 15 minutes when the Esapanel refused some
+ *   zones, and in any case once a day. If Plesk cannot be read, nothing is sent: never half a list.
  * - A domain no longer chosen, or deleted in Plesk, leaves the list: the Esapanel switches it off, with its copy of 30
  *   days. The records do not pass through the extension: the secondary transfers the zones from Plesk.
  * - The only change in Plesk: the addresses of the secondary among those allowed to transfer the zones, added when
@@ -20,6 +21,12 @@ class Modules_Esapanel_Nsp
     public const RESEND_AFTER = 86400;
 
     public const SECONDARY_REFRESH = 3600;
+
+    /**
+     * Seconds after which a list with refused zones is sent again: the refusal may have gone (a limit raised, a zone
+     * moved between subscriptions).
+     */
+    public const RETRY_REFUSED = 900;
 
     /** @var Modules_Esapanel_Store */
     private $store;
@@ -116,6 +123,12 @@ class Modules_Esapanel_Nsp
         }
 
         $state['auto_add'] = $autoAdd;
+
+        // Saving sends every list again at the next run, even unchanged: the administrator sees the answer now.
+        foreach ($state['sent'] as $subscriptionId => $sent) {
+            $state['sent'][$subscriptionId]['hash'] = '';
+        }
+
         $this->save($id, $state);
     }
 
@@ -229,7 +242,9 @@ class Modules_Esapanel_Nsp
 
             foreach ($lists as $subscriptionId => $list) {
                 sort($list['zones']);
-                $hash = sha1(json_encode($list['zones']));
+                $addresses = array_keys($list['addresses']);
+                sort($addresses);
+                $hash = sha1(json_encode([$list['zones'], $addresses]));
                 $sent = $state['sent'][$subscriptionId] ?? null;
 
                 if ($sent !== null && $sent['hash'] === $hash && $now - $sent['at'] < self::RESEND_AFTER) {
@@ -242,19 +257,22 @@ class Modules_Esapanel_Nsp
 
                 $body = ['zones' => $list['zones']];
 
-                if ($list['addresses'] !== []) {
-                    $body['addresses'] = array_keys($list['addresses']);
+                if ($addresses !== []) {
+                    $body['addresses'] = $addresses;
                 }
 
                 try {
                     $answer = $client->call('PUT', 'subscriptions/' . $subscriptionId . '/nsp/secondary/zones', $body);
-                    $state['results'][$subscriptionId] = ['at' => $now, 'refused' => (array) ($answer['refused'] ?? []), 'error' => null];
+                    $refused = (array) ($answer['refused'] ?? []);
+                    $state['results'][$subscriptionId] = ['at' => $now, 'refused' => $refused, 'error' => null];
                     $report['sent']++;
 
                     if (! empty($list['last'])) {
                         unset($state['sent'][$subscriptionId]);
                     } else {
-                        $state['sent'][$subscriptionId] = ['hash' => $hash, 'at' => $now, 'zones' => count($list['zones'])];
+                        // With refused zones, the same list goes again after RETRY_REFUSED instead of after a day.
+                        $at = $refused === [] ? $now : $now - self::RESEND_AFTER + self::RETRY_REFUSED;
+                        $state['sent'][$subscriptionId] = ['hash' => $hash, 'at' => $at, 'zones' => count($list['zones'])];
                     }
                 } catch (Modules_Esapanel_Exception $exception) {
                     if ($exception->stopsTheRun()) {

@@ -53,9 +53,18 @@ class Modules_Esapanel_Runner
             foreach (array_keys($connections->all()) as $id) {
                 try {
                     $results[$id] = $sync->run($id, $plesk);
-                    self::rememberPlans($store, $id, $connections->client($id)->call('GET', 'plans'));
                 } catch (Modules_Esapanel_Exception $exception) {
                     $results[$id] = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];
+                    $store->set('report.' . $id, $results[$id]);
+
+                    continue;
+                }
+
+                // The plans apart: when they cannot be read, the synchronization done stays in the report, with the error.
+                try {
+                    self::rememberPlans($store, $id, $connections->client($id)->call('GET', 'plans'));
+                } catch (Modules_Esapanel_Exception $exception) {
+                    $results[$id]['errors'][] = 'Plans: ' . $exception->getMessage();
                     $store->set('report.' . $id, $results[$id]);
                 }
             }
@@ -86,11 +95,42 @@ class Modules_Esapanel_Runner
     }
 
     /**
-     * Send the lists of NSP of every connection where it is active.
+     * Change the state of NSP while no run is sending: the run keeps the state it read, so without the lock it would
+     * write back what the administrator just changed. Waits for a run in progress.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     *
+     * @throws Modules_Esapanel_Exception when the file of the lock cannot be opened
      */
-    public static function runNsp(): void
+    public static function withNspLock(callable $change)
     {
-        $lock = @fopen(pm_Context::getVarDir() . 'nsp.lock', 'c');
+        $lock = @fopen(self::nspLockFile(), 'c');
+
+        if ($lock === false) {
+            throw new Modules_Esapanel_Exception('The extension cannot open its file ' . self::nspLockFile() . ': check that it belongs to psaadm.');
+        }
+
+        flock($lock, LOCK_EX);
+
+        try {
+            return $change();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * Send the lists of NSP of every connection where it is active.
+     *
+     * @param  bool  $wait  wait for a run in progress (the page), instead of leaving the work to it (the scheduled task)
+     */
+    public static function runNsp(bool $wait = false): void
+    {
+        $lock = @fopen(self::nspLockFile(), 'c');
         $store = new Modules_Esapanel_Store();
         $connections = new Modules_Esapanel_Connections($store);
         $nsp = new Modules_Esapanel_Nsp($store, $connections);
@@ -99,14 +139,16 @@ class Modules_Esapanel_Runner
             // Never silent: the page shows that nothing was sent.
             foreach (array_keys($connections->all()) as $id) {
                 $state = $nsp->state($id);
-                $state['report'] = ['at' => gmdate('c'), 'sent' => 0, 'errors' => ['The extension cannot open its file ' . pm_Context::getVarDir() . 'nsp.lock: check that it belongs to psaadm.'], 'failed' => true];
+                $state['report'] = ['at' => gmdate('c'), 'sent' => 0, 'errors' => ['The extension cannot open its file ' . self::nspLockFile() . ': check that it belongs to psaadm.'], 'failed' => true];
                 $store->set('nsp.' . $id, $state);
             }
 
             return;
         }
 
-        if (! flock($lock, LOCK_EX | LOCK_NB)) {
+        if (! flock($lock, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+
             return;
         }
 
@@ -126,5 +168,10 @@ class Modules_Esapanel_Runner
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    private static function nspLockFile(): string
+    {
+        return pm_Context::getVarDir() . 'nsp.lock';
     }
 }
