@@ -246,3 +246,18 @@ function test_activating_again_after_a_pause_puts_back_the_domains_chosen_before
     $s['nsp']->run($s['id'], $s['plesk'], 1060);
     same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
 }
+
+function test_with_auto_add_the_domains_created_during_a_pause_go_on_the_secondary_when_activated_again(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->choose($s['id'], [], true);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+    $s['plesk']->add('paused.rossi.example', 1);
+
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1060);
+
+    same(['paused.rossi.example'], $s['esapanel']->zones[100]['zones'], 'the domains there before the pause stay unchosen');
+}

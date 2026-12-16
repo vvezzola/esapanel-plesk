@@ -285,7 +285,7 @@ class IndexController extends pm_Controller_Action
                     Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
                         $nsp->activate($id);
                     });
-                    $this->_status->addMessage('info', $this->lmsg($chosenBefore === [] && ! $state['auto_add'] ? 'nspActivated' : 'nspReactivated'));
+                    $this->_status->addMessage('info', $this->lmsg($chosenBefore === [] ? 'nspActivated' : 'nspReactivated'));
                     $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
                 } catch (Modules_Esapanel_Exception $exception) {
                     $this->_status->addMessage('error', $exception->getMessage());

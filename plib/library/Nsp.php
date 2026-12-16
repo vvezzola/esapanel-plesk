@@ -67,8 +67,8 @@ class Modules_Esapanel_Nsp
     public function activate(string $id): void
     {
         $state = $this->state($id);
+        // The domains seen before a pause stay known: with Add new domains by themselves, those created meanwhile go.
         $state['active'] = true;
-        $state['known'] = null;
         $this->save($id, $state);
     }
 
@@ -104,7 +104,6 @@ class Modules_Esapanel_Nsp
         $state['active'] = false;
         $state['sent'] = [];
         $state['acl_added'] = [];
-        $state['known'] = null;
         $state['results'] = [];
         $this->save($id, $state);
     }
