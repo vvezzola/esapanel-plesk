@@ -86,7 +86,9 @@ class Modules_Esapanel_Nsp
 
     /**
      * Switch NSP off: the addresses added in Plesk are removed; the zones on the Esapanel are withdrawn (switched off,
-     * with the copy of 30 days) or left, answering until the expiry of their SOA.
+     * with the copy of 30 days) or left, answering until the expiry of their SOA. Left, the extension keeps what it
+     * sent: activated again, a zone that lost its NS record meanwhile still has its day, and a subscription left
+     * without zones gets its empty list.
      *
      * @param  object  $plesk  Modules_Esapanel_Plesk, or the same methods for the tests
      *
@@ -114,11 +116,15 @@ class Modules_Esapanel_Nsp
 
         $plesk->disallowTransfer($state['acl_added']);
         $state['active'] = false;
-        $state['sent'] = [];
         $state['acl_added'] = [];
-        $state['results'] = [];
-        $state['listed'] = [];
-        $state['leaving'] = [];
+
+        if ($withdraw) {
+            $state['sent'] = [];
+            $state['results'] = [];
+            $state['listed'] = [];
+            $state['leaving'] = [];
+        }
+
         $this->save($id, $state);
     }
 

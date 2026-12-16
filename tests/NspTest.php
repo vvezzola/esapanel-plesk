@@ -241,3 +241,45 @@ function test_the_plans_read_from_the_esapanel_tell_which_subscriptions_have_nsp
 
     same([1 => ['id' => 100, 'label' => 'rossi.example']], $s['nsp']->subscriptions($s['id']));
 }
+
+function test_when_the_records_cannot_be_read_nothing_is_sent_and_no_zone_starts_leaving(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']->recordsBroken = true;
+
+    fails(function () use ($s) {
+        $s['nsp']->run($s['id'], $s['plesk'], 1000 + Modules_Esapanel_Nsp::RESEND_AFTER);
+    }, 'records');
+    same(1, count(zone_puts($s)));
+    same([], $s['nsp']->state($s['id'])['leaving']);
+}
+
+function test_after_leaving_the_zones_a_zone_that_lost_its_record_meanwhile_still_has_its_day(): void
+{
+    $s = nsp_setup();
+    $s['plesk']->ns['shop.rossi.example'] = ['ns2.example.net'];
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+    $s['plesk']->ns['shop.rossi.example'] = ['ns1.example.com'];
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 2000);
+
+    same(['rossi.example', 'shop.rossi.example'], $s['esapanel']->zones[100]['zones']);
+    same(['shop.rossi.example' => 2000], $s['nsp']->state($s['id'])['leaving']);
+}
+
+function test_after_leaving_the_zones_a_subscription_left_without_zones_gets_its_empty_list(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+    unset($s['plesk']->domains['rossi.example']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 2000);
+
+    same([], $s['esapanel']->zones[100]['zones']);
+}

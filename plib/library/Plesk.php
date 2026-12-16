@@ -202,7 +202,14 @@ class Modules_Esapanel_Plesk
             }, array_keys($sites)));
 
             foreach ($this->call('<dns><get_rec><filter>' . $filter . '</filter></get_rec></dns>')->dns->get_rec->result as $result) {
-                if ((string) $result->status === 'ok' && (string) $result->data->type === 'NS') {
+                // A zone without records is not an error; any other refusal stops the reading: NSP decides on it.
+                if ($this->nothingFound($result)) {
+                    continue;
+                }
+
+                $this->ok($result);
+
+                if ((string) $result->data->type === 'NS') {
                     $byHost[strtolower(rtrim((string) $result->data->host, '.'))][] = strtolower(rtrim((string) $result->data->value, '.'));
                 }
             }

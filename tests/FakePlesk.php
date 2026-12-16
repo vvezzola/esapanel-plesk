@@ -17,6 +17,9 @@ class FakePlesk
     /** @var bool */
     public $broken = false;
 
+    /** @var bool the records cannot be read */
+    public $recordsBroken = false;
+
     /**
      * @param  list<string>  $ns  the name servers in its NS records
      */
@@ -33,6 +36,10 @@ class FakePlesk
      */
     public function nameServers(array $domains): array
     {
+        if ($this->recordsBroken) {
+            throw Modules_Esapanel_Exception::plesk('Plesk refused a request of its API: records');
+        }
+
         $servers = [];
 
         foreach (array_keys($domains) as $name) {
