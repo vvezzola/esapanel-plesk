@@ -7,7 +7,7 @@ The Plesk extension of [Esapanel](https://esapanel.com): it connects a Plesk ser
 ## What it does
 
 - One extension for every module of Esapanel. It shows only the services that the connected Esapanel offers, and nothing is switched on until the administrator of Plesk activates it.
-- The customers, resellers and subscriptions of Plesk follow into the Esapanel, with the service plans of Plesk linked to the plans of Esapanel.
+- One reseller in the Esapanel for each Plesk server: the customers, resellers and subscriptions of Plesk follow under it, with the service plans of Plesk linked to the plans of Esapanel.
 - It needs an Esapanel with a Provider licence.
 
 The modules come one at a time:
@@ -19,22 +19,20 @@ The modules come one at a time:
 
 ## Connect an Esapanel
 
-1. In the Esapanel, in **Organization › API accounts**, create an account for the Plesk server with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then create its key. The account must belong to the administrator of the Esapanel.
+1. In the Esapanel, the administrator creates a **reseller for the Plesk server**, with the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
 2. In Plesk, open **Extensions › Esapanel › Connect an Esapanel** and write the address of the Esapanel and the key. The key is kept encrypted.
-3. Link the service plans of the administrator of Plesk to the plans of the Esapanel.
+3. Link the service plans of Plesk, those of the administrator and those of the resellers, to the plans of the Esapanel.
 
 From then on, every 5 minutes (or with **Synchronize now**):
 
-- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the linked plan, under the same customer;
-- a customer of Plesk with the email of a customer the Esapanel already has waits for the choice of the administrator: link it to that customer, or create a new one;
+- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the linked plan. Every customer and every reseller of Plesk becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
+- a customer of Plesk with the email of a customer the reseller of the server already has waits for the choice of the administrator: link it to that customer, or create a new one;
 - suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
 - names and emails changed in Plesk change in the Esapanel.
 
 New customers cannot sign in to the Esapanel unless the setting **Customers can sign in to the Esapanel** is on: then they receive an email to choose their password.
 
-The subscriptions of the administrator of Plesk become own subscriptions of the administrator of the Esapanel (Esapanel 1.1 or later).
-
-Not in this version: the customers of the resellers of Plesk.
+The subscriptions of the administrator of Plesk become own subscriptions of the reseller of the server (Esapanel 1.1 or later).
 
 ## Secondary DNS (NSP)
 

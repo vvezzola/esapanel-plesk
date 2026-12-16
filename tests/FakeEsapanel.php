@@ -6,13 +6,13 @@
  */
 class FakeEsapanel
 {
-    /** @var array<string, mixed> */
     /** @var list<string> all the name servers of the Esapanel, the first one its own */
     public $nameServers = ['ns2.example.net', 'ns3.example.net'];
 
+    /** @var array<string, mixed> */
     public $me = [
         'id' => 4, 'username' => 'api-plesk', 'role' => 'hosting_panel',
-        'customer' => ['id' => 1, 'name' => 'Provider', 'tier' => 'admin'],
+        'customer' => ['id' => 7, 'name' => 'Plesk server', 'tier' => 'reseller'],
         'actions' => Modules_Esapanel_Connections::REQUIRED_ACTIONS,
     ];
 

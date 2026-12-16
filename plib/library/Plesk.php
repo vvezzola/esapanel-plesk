@@ -1,21 +1,20 @@
 <?php
 
 /**
- * What the extension reads from Plesk, through its XML API: the server, the service plans of the administrator, the
- * customers and the subscriptions. Only names, addresses and states: never the passwords Plesk returns with them.
+ * What the extension reads from Plesk, through its XML API: the server, the service plans, the customers, the
+ * resellers and the subscriptions. Only names, addresses and states: never the passwords Plesk returns with them.
  */
 class Modules_Esapanel_Plesk
 {
     /**
      * The state of the server for the synchronization.
      *
-     * @return array{server_guid: string, plans: array<string, array{guid: string, name: string}>, customers: array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>, subscriptions: array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>}
+     * @return array{server_guid: string, customers: array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>, subscriptions: array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>}
      */
     public function snapshot(): array
     {
         return [
             'server_guid' => $this->serverGuid(),
-            'plans' => $this->plans(),
             'customers' => $this->customers(),
             'subscriptions' => $this->subscriptions(),
         ];
@@ -27,50 +26,93 @@ class Modules_Esapanel_Plesk
     }
 
     /**
-     * The service plans of the administrator: those of the resellers are not linked in the first version.
+     * The service plans of the administrator and of every reseller, to link them to the plans of the Esapanel. Plesk
+     * gives those of a reseller only when asked by its login. A list that cannot be read stops the whole reading: a plan
+     * missing from the page would be unlinked when the page is saved.
      *
-     * @return array<string, array{guid: string, name: string}>
+     * @return array<string, array{guid: string, name: string, owner: string}> by guid (owner: the name of the reseller, empty for the administrator)
+     *
+     * @throws Modules_Esapanel_Exception
      */
     public function plans(): array
     {
+        $owners = ['' => ''];
+
+        foreach ($this->clients('reseller', 'gen-info') as $reseller) {
+            $owners[$reseller['login']] = $reseller['name'];
+        }
+
         $plans = [];
 
-        foreach ($this->call('<service-plan><get><filter/></get></service-plan>')->{'service-plan'}->get->result as $result) {
-            if ((string) $result->status !== 'ok' || (string) $result->{'owner-login'} !== 'admin') {
-                continue;
-            }
+        foreach ($owners as $login => $name) {
+            $owner = $login === '' ? '' : '<owner-login>' . htmlspecialchars((string) $login, ENT_XML1) . '</owner-login>';
 
-            $plans[(string) $result->guid] = ['guid' => (string) $result->guid, 'name' => (string) $result->name];
+            foreach ($this->call('<service-plan><get><filter/>' . $owner . '</get></service-plan>')->{'service-plan'}->get->result as $result) {
+                if ($this->nothingFound($result)) {
+                    continue;
+                }
+
+                $this->ok($result);
+
+                // An owner without plans: a result without a plan.
+                if ((string) $result->guid !== '') {
+                    $plans[(string) $result->guid] = ['guid' => (string) $result->guid, 'name' => (string) $result->name, 'owner' => $name];
+                }
+            }
         }
 
         return $plans;
     }
 
     /**
-     * @return array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>
+     * Who can own a subscription, besides the administrator: the customers, also those of the resellers, and the
+     * resellers themselves. Plesk numbers them together: an id is of one only.
+     *
+     * @return array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}> by id (owner: the login of the administrator or of the reseller it belongs to)
+     *
+     * @throws Modules_Esapanel_Exception
      */
     public function customers(): array
     {
-        $customers = [];
+        return $this->clients('customer', 'gen_info') + $this->clients('reseller', 'gen-info');
+    }
 
-        foreach ($this->call('<customer><get><filter/><dataset><gen_info/></dataset></get></customer>')->customer->get->result as $result) {
-            if ((string) $result->status !== 'ok') {
+    /**
+     * @param  string  $kind  customer or reseller
+     * @param  string  $info  the name Plesk gives to the general data of that kind
+     * @return array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function clients(string $kind, string $info): array
+    {
+        $clients = [];
+
+        foreach ($this->call('<' . $kind . '><get><filter/><dataset><' . $info . '/></dataset></get></' . $kind . '>')->{$kind}->get->result as $result) {
+            if ($this->nothingFound($result)) {
                 continue;
             }
 
-            $info = $result->data->gen_info;
-            $name = trim((string) $info->cname) !== '' ? trim((string) $info->cname) : trim((string) $info->pname);
-            $customers[(int) $result->id] = [
+            $this->ok($result);
+
+            // None of that kind: a result without an id.
+            if ((int) $result->id === 0) {
+                continue;
+            }
+
+            $data = $result->data->{$info};
+            $name = trim((string) $data->cname) !== '' ? trim((string) $data->cname) : trim((string) $data->pname);
+            $clients[(int) $result->id] = [
                 'id' => (int) $result->id,
-                'login' => (string) $info->login,
+                'login' => (string) $data->login,
                 'name' => $name,
-                'email' => trim((string) $info->email),
-                'active' => (int) $info->status === 0,
-                'owner' => (string) $info->{'owner-login'},
+                'email' => trim((string) $data->email),
+                'active' => (int) $data->status === 0,
+                'owner' => (string) $data->{'owner-login'} !== '' ? (string) $data->{'owner-login'} : 'admin',
             ];
         }
 
-        return $customers;
+        return $clients;
     }
 
     /**

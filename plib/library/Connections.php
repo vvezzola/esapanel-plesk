@@ -71,8 +71,8 @@ class Modules_Esapanel_Connections
     }
 
     /**
-     * Try the address and the key, and keep them: the account must be of the administrator of the Esapanel (not of a
-     * reseller) and must be able to manage customers and subscriptions.
+     * Try the address and the key, and keep them: the account must be of the reseller that the administrator of the
+     * Esapanel created for this Plesk server, and must be able to manage customers and subscriptions.
      *
      * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}
      *
@@ -89,8 +89,8 @@ class Modules_Esapanel_Connections
         $client = new Modules_Esapanel_Client($url, $key, $this->transport);
         $me = $client->call('GET', 'me');
 
-        if (($me['customer']['tier'] ?? null) !== 'admin') {
-            throw new Modules_Esapanel_Exception('The API account must belong to the administrator of the Esapanel, not to a reseller or a customer.');
+        if (($me['customer']['tier'] ?? null) !== 'reseller') {
+            throw new Modules_Esapanel_Exception('The API account must belong to the reseller of this Plesk server in the Esapanel, not to its administrator or to a customer.');
         }
 
         $missing = array_values(array_diff(self::REQUIRED_ACTIONS, (array) ($me['actions'] ?? [])));

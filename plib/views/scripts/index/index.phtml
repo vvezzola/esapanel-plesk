@@ -57,9 +57,6 @@ $url = function (string $action, array $params = []): string {
                             'customers' => $report['customers_created'], 'subscriptions' => $report['subscriptions_created'],
                             'updated' => $report['updated'], 'suspended' => $report['suspended'], 'reactivated' => $report['reactivated'],
                         ])); ?></small>
-                        <?php if ($report['resellers_left_out'] > 0): ?>
-                            <br><small><?php echo $this->escape($this->lmsg('resellersLeftOut', ['count' => $report['resellers_left_out']])); ?></small>
-                        <?php endif; ?>
                         <?php foreach ($report['errors'] as $error): ?>
                             <br><small class="hint-failed"><?php echo $this->escape($error); ?></small>
                         <?php endforeach; ?>
