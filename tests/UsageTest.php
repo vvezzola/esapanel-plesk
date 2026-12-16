@@ -133,3 +133,45 @@ function test_a_subscription_disabled_in_the_esapanel_stays_as_its_administrator
         same(['disabled'], states($s));
     }
 }
+
+function test_a_suspension_of_the_administrator_of_the_esapanel_survives_the_module_not_used_and_used_again(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['esapanel']->subscriptions[$subscriptionId]['status'] = 'suspended';
+    $named = $s['plesk']['name_servers'];
+
+    foreach ([[2000, []], [2000 + Modules_Esapanel_Nsp::LEAVE_AFTER, []], [3000 + Modules_Esapanel_Nsp::LEAVE_AFTER, $named]] as [$now, $nameServers]) {
+        $s['plesk']['name_servers'] = $nameServers;
+        $s['sync']->run($s['id'], $s['plesk'], $now);
+    }
+
+    same(['suspended'], states($s));
+}
+
+function test_a_subscription_disabled_after_the_extension_suspended_it_is_not_resumed(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['plesk']['subscriptions'][1]['active'] = false;
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['esapanel']->subscriptions[$subscriptionId]['status'] = 'disabled';
+    $s['plesk']['subscriptions'][1]['active'] = true;
+
+    same(0, $s['sync']->run($s['id'], $s['plesk'])['reactivated']);
+    same(['disabled'], states($s));
+}
+
+function test_a_list_without_some_subscriptions_forgets_none_of_them(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $s['esapanel']->listIncomplete = true;
+    $s['plesk']['name_servers'] = [];
+    $s['sync']->run($s['id'], $s['plesk'], 2000);
+    $s['sync']->run($s['id'], $s['plesk'], 2000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+
+    same(['suspended'], states($s), 'still followed');
+}

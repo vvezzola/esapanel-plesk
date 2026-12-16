@@ -367,7 +367,7 @@ class Modules_Esapanel_Sync
 
             foreach ($this->map['subscriptions'] as $pleskId => $entries) {
                 $this->map['subscriptions'][$pleskId] = array_filter($entries, function (array $mapped) {
-                    return isset($this->states[$mapped['id']]);
+                    return isset($this->states[$mapped['id']]) || ! $this->deleted('subscriptions/' . $mapped['id']);
                 });
 
                 if ($this->map['subscriptions'][$pleskId] === []) {
@@ -380,11 +380,31 @@ class Modules_Esapanel_Sync
             $present = array_column($this->client->all('customers'), 'id', 'id');
 
             foreach ($this->map['customers'] as $pleskId => $customerId) {
-                if (! isset($present[$customerId])) {
+                if (! isset($present[$customerId]) && $this->deleted('customers/' . $customerId)) {
                     unset($this->map['customers'][$pleskId], $this->map['customer_info'][$pleskId], $this->map['decisions'][$pleskId]);
                 }
             }
         }
+    }
+
+    /**
+     * Whether something missing from a list was deleted there: a list that lost something is not enough to forget it.
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function deleted(string $path): bool
+    {
+        try {
+            $this->client->call('GET', $path);
+        } catch (Modules_Esapanel_Exception $exception) {
+            if ($exception->status() === 404) {
+                return true;
+            }
+
+            throw $exception;
+        }
+
+        return false;
     }
 
     /**
@@ -548,9 +568,14 @@ class Modules_Esapanel_Sync
         $current = $this->existing($pleskId, $module, $reference);
 
         if ($current !== null) {
+            $known = $this->map['subscriptions'][$pleskId][$module] ?? null;
+            $status = (string) ($current['status'] ?? '');
+            $this->states[(int) $current['id']] = $status;
+            // Who suspended it: what was known of it, its state only when the correspondence was lost.
+            $byUs = $known !== null && $known['id'] === (int) $current['id'] ? $known['suspended_by_us'] : $status === 'suspended';
             $this->map['subscriptions'][$pleskId][$module] = [
                 'id' => (int) $current['id'], 'plan' => (int) ($current['service_plan']['id'] ?? 0), 'label' => (string) ($current['label'] ?? ''),
-                'suspended_by_us' => ($current['status'] ?? '') === 'suspended', 'gone' => false, 'modules' => $modules,
+                'suspended_by_us' => $byUs, 'gone' => false, 'modules' => $modules,
             ];
             $this->align($subscription, $module, $planId);
 
@@ -651,9 +676,13 @@ class Modules_Esapanel_Sync
         if (! $subscription['active']) {
             $this->suspend($pleskId, $module);
         } elseif ($mapped['suspended_by_us']) {
-            $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'active']);
+            // Changed meanwhile by the administrator of the Esapanel (disabled, or active already): it stays so.
+            if (($this->states[$mapped['id']] ?? 'suspended') === 'suspended') {
+                $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'active']);
+                $this->report['reactivated']++;
+            }
+
             $this->map['subscriptions'][$pleskId][$module]['suspended_by_us'] = false;
-            $this->report['reactivated']++;
         }
     }
 
@@ -701,6 +730,7 @@ class Modules_Esapanel_Sync
 
         $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/status', ['status' => 'suspended']);
         $this->map['subscriptions'][$pleskId][$module]['suspended_by_us'] = true;
+        $this->states[$mapped['id']] = 'suspended';
         $this->report['suspended']++;
     }
 

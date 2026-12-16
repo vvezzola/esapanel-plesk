@@ -36,7 +36,7 @@ From then on, every 5 minutes (or with **Synchronize now**):
 - a customer of Plesk with the email of a customer the reseller of the server already has waits for the choice of the administrator: link it to that customer, or create a new one;
 - a subscription that no longer uses the module is suspended in the Esapanel after a day, and comes back when it uses it again;
 - what the administrator of the Esapanel suspended or disabled there stays so; a subscription deleted there is made again only while its module is used;
-- suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
+- suspension follows Plesk both ways; a subscription removed from Plesk, or, while the module is active, moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
 - names and emails changed in Plesk change in the Esapanel.
 
 New customers cannot sign in to the Esapanel unless the setting **Customers can sign in to the Esapanel** is on: then they receive an email to choose their password.
@@ -45,7 +45,7 @@ The subscriptions of the administrator of Plesk become own subscriptions of the 
 
 An Esapanel connected before version 0.4.0, with an account of its administrator, no longer works, for the customers and for the secondary DNS: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
 
-The plans linked before version 0.5.0 are kept, each under the modules it has, with the subscriptions already created.
+The plans linked before version 0.5.0 are kept, each under the modules it has, with the subscriptions already created. Those whose module is not used, for NSP without a zone with the NS record of the secondary, are suspended a day after the update.
 
 ## Secondary DNS (NSP)
 

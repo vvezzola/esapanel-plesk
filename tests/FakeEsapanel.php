@@ -52,6 +52,9 @@ class FakeEsapanel
     /** @var bool an Esapanel that does not tell its secondary without a subscription (before 1.1) */
     public $old = false;
 
+    /** @var bool the list of the subscriptions comes without its elements */
+    public $listIncomplete = false;
+
     /** @var int */
     private $next = 100;
 
@@ -139,9 +142,13 @@ class FakeEsapanel
             return $this->ok($this->customers[$id]);
         }
 
+        if (preg_match('#^subscriptions/(\d+)$#', $path, $match) && $method === 'GET') {
+            return isset($this->subscriptions[(int) $match[1]]) ? $this->ok($this->subscriptions[(int) $match[1]]) : [404, json_encode(['message' => 'Not found.'])];
+        }
+
         if ($method === 'GET' && $path === 'subscriptions') {
             return $this->ok(array_values(array_filter($this->subscriptions, function (array $subscription) use ($query) {
-                return ! isset($query['external_ref']) || $subscription['external_ref'] === $query['external_ref'];
+                return ! ($this->listIncomplete && ! isset($query['external_ref'])) && (! isset($query['external_ref']) || $subscription['external_ref'] === $query['external_ref']);
             })), true);
         }
 
