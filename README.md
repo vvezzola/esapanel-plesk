@@ -19,10 +19,12 @@ The modules come one at a time:
 
 ## Connect an Esapanel
 
-1. In the Esapanel, the administrator creates a **reseller for the Plesk server** with a reseller plan (without it the reseller can have no customers) and the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
+1. In the Esapanel, the administrator creates a **reseller for the Plesk server** with a reseller plan (without it the reseller can have no customers; the factory plan **NSP Reseller Unlimited** suits a server with many of them) and the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
 2. In Plesk, open **Extensions › Esapanel › Connect an Esapanel** and write the address of the Esapanel and the key. The key is kept encrypted.
 3. The extension shows the modules that Esapanel offers: activate those to use.
 4. For each module activated, link the service plans of Plesk, those of the administrator and those of the resellers, to the plans of the Esapanel that have the module.
+
+Linking a plan tells which plan a subscription gets, not who gets it: a subscription of Plesk has its subscription in the Esapanel only when it uses the module. For NSP, when one of its zones has an NS record with the name of the secondary.
 
 A subscription of Plesk has one subscription in the Esapanel for each plan linked: with one plan for NSP and another for WFP it has two, under the same customer, and each module can be switched off on its own. The same plan linked for two modules is one subscription.
 
@@ -30,8 +32,10 @@ Esapanel is also in the menu of the administrator of Plesk, under **Links to Add
 
 From then on, every 5 minutes (or with **Synchronize now**):
 
-- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the plan linked for each active module. Every customer and every reseller of Plesk with such a subscription becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
+- a subscription of Plesk that uses an active module gets its subscription in the Esapanel, with the plan linked for it. Every customer and every reseller of Plesk with such a subscription becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
 - a customer of Plesk with the email of a customer the reseller of the server already has waits for the choice of the administrator: link it to that customer, or create a new one;
+- a subscription that no longer uses the module is suspended in the Esapanel after a day, and comes back when it uses it again;
+- what the administrator of the Esapanel suspended or disabled there stays so; a subscription deleted there is made again only while its module is used;
 - suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
 - names and emails changed in Plesk change in the Esapanel.
 
@@ -45,7 +49,7 @@ The plans linked before version 0.5.0 are kept, each under the modules it has, w
 
 ## Secondary DNS (NSP)
 
-For the subscriptions whose plan in the Esapanel has the service Secondary DNS:
+For the subscriptions whose service plan is linked to a plan of the Esapanel with NSP. It needs an Esapanel 1.1 or later, which tells the name of its secondary.
 
 1. Open **Extensions › Esapanel › Secondary DNS (NSP)**: one row for each Esapanel connected that offers it, with its secondary and the number of its domains. Click a row, then activate it. The extension allows the secondary of the Esapanel to transfer the zones of Plesk (the address goes into the transfer list of the DNS settings of Plesk).
 2. A zone goes on the secondary when it has an **NS record with the name of the secondary**, Plesk serves it as primary and its subscription has a plan of the Esapanel with the service: subscriptions, added domains, subdomains with a zone of their own and domain aliases. Add the record to the DNS template of Plesk for every new domain, or to the zones one by one; the customers can add it to their own zones too. The NS record is needed anyway: without it Plesk does not notify the changes to the secondary.
