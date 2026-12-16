@@ -89,7 +89,10 @@ class Modules_Esapanel_Plesk
         try {
             return $this->clients('reseller', 'gen-info');
         } catch (Modules_Esapanel_Exception $exception) {
-            if ((new pm_License())->getProperty('can-manage-resellers')) {
+            $allowed = (new pm_License())->getProperty('can-manage-resellers');
+
+            // Only a clear no: when the licence does not tell, a list that fails must not look empty.
+            if ($allowed === null || filter_var($allowed, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false) {
                 throw $exception;
             }
 

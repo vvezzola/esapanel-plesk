@@ -7,8 +7,9 @@
  * found again instead of creating a double. The reference is enough: an Idempotency-Key would bring back for a day a
  * refusal whose cause the administrator has already removed.
  *
- * - A customer of Plesk with the email of a customer that the Esapanel already has is not created: the administrator
- *   chooses whether to link it to that customer or to create a new one.
+ * - A customer of Plesk with the email of a customer that the reseller of the server already has is not created: the
+ *   administrator chooses whether to link it to that customer or to create a new one. A customer that comes from this
+ *   same Plesk is never offered: two customers of Plesk would share one, and their subscriptions with it.
  * - Suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan that is not linked, is
  *   only suspended in the Esapanel: its data stay until the administrator deletes it there.
  * - This Plesk server has its own reseller in the Esapanel, the owner of the API account. Every customer and every
@@ -215,7 +216,9 @@ class Modules_Esapanel_Sync
         }
 
         if ($decision !== 'new') {
-            $same = $this->client->call('GET', 'customers', null, ['email' => $customer['email']]);
+            $same = array_values(array_filter($this->client->call('GET', 'customers', null, ['email' => $customer['email']]), function (array $candidate) {
+                return strpos((string) ($candidate['external_ref'] ?? ''), $this->prefix) !== 0;
+            }));
 
             if ($same !== []) {
                 $this->map['pending'][$pleskId] = ['candidate' => (int) $same[0]['id'], 'candidate_name' => (string) $same[0]['name'], 'name' => $customer['name'], 'email' => $customer['email']];

@@ -154,6 +154,18 @@ function test_a_customer_with_the_email_of_one_already_in_the_esapanel_waits_for
     same(50, array_values($s['esapanel']->subscriptions)[0]['customer_id']);
 }
 
+function test_two_customers_of_plesk_with_the_same_email_are_never_offered_as_one(): void
+{
+    $s = sync_setup();
+    $s['plesk']['customers'][4] = ['id' => 4, 'login' => 'hosting', 'name' => 'Hosting Srl', 'email' => 'rossi@example.org', 'active' => true, 'owner' => 'admin'];
+    $s['plesk']['subscriptions'][4] = ['id' => 4, 'name' => 'hosting.example', 'owner_id' => 4, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same([], $s['sync']->pending($s['id']));
+    same(['hosting.example: The Esapanel answered 422: The owner email has already been taken.'], $report['errors'], 'told, not mixed');
+    same(1, count($s['esapanel']->customers));
+}
+
 function test_the_administrator_can_choose_a_new_customer_instead(): void
 {
     $s = sync_setup();
