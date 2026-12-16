@@ -117,7 +117,8 @@ class IndexController extends pm_Controller_Action
     public function plansAction(): void
     {
         $id = (string) $this->getRequest()->getParam('id');
-        $module = (string) $this->getRequest()->getParam('module');
+        // Not named "module": Plesk keeps that name for itself in its requests.
+        $module = (string) $this->getRequest()->getParam('code');
         $modules = new Modules_Esapanel_Modules($this->store);
 
         try {
@@ -346,12 +347,18 @@ class IndexController extends pm_Controller_Action
                     Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
                         $nsp->activate($id);
                     });
+                    $hasPlans = ((new Modules_Esapanel_Modules($this->store))->links($id)['nsp'] ?? []) !== [];
+
+                    if ($hasPlans) {
+                        // The subscriptions first: those suspended when the module was withdrawn come back.
+                        Modules_Esapanel_Runner::runAll();
+                    }
+
                     // The first reading at once: the page shows the zones found.
                     Modules_Esapanel_Runner::runNsp(true);
-                    $hasPlans = ((new Modules_Esapanel_Modules($this->store))->links($id)['nsp'] ?? []) !== [];
                     $this->_status->addMessage('info', $this->lmsg($hasPlans ? 'nspActivated' : 'nspActivatedPlans'));
                     // Without plans no subscription has the module: they come next.
-                    $hasPlans ? $this->leave('nsp', ['id' => $id]) : $this->leave('plans', ['id' => $id, 'module' => 'nsp']);
+                    $hasPlans ? $this->leave('nsp', ['id' => $id]) : $this->leave('plans', ['id' => $id, 'code' => 'nsp']);
                 } catch (Modules_Esapanel_Exception $exception) {
                     $this->refuse($exception->getMessage());
                 }

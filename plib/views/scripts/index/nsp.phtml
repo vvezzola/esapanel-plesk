@@ -30,7 +30,7 @@ $nameServer = (string) ($state['secondary']['name_server'] ?? '');
     </p>
 
     <?php if (! $this->hasSubscriptions): ?>
-        <p><?php echo $this->escape($this->lmsg('nspNoSubscriptions')); ?> <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'plans') . '?' . http_build_query(['id' => $this->id, 'module' => 'nsp'])); ?>"><?php echo $this->escape($this->lmsg('linkPlans')); ?></a></p>
+        <p><?php echo $this->escape($this->lmsg('nspNoSubscriptions')); ?> <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'plans') . '?' . http_build_query(['id' => $this->id, 'code' => 'nsp'])); ?>"><?php echo $this->escape($this->lmsg('linkPlans')); ?></a></p>
     <?php elseif ($state['listed'] === []): ?>
         <p><?php echo $this->escape($this->lmsg('nspNoZone', ['server' => $nameServer])); ?></p>
     <?php else: ?>
@@ -111,7 +111,7 @@ $nameServer = (string) ($state['secondary']['name_server'] ?? '');
     <?php endif; ?>
 
     <p>
-        <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'plans') . '?' . http_build_query(['id' => $this->id, 'module' => 'nsp'])); ?>"><?php echo $this->escape($this->lmsg('linkedPlans')); ?></a> ·
+        <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'plans') . '?' . http_build_query(['id' => $this->id, 'code' => 'nsp'])); ?>"><?php echo $this->escape($this->lmsg('linkedPlans')); ?></a> ·
         <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'secondaries')); ?>"><?php echo $this->escape($this->lmsg('nspSecondariesTitle')); ?></a> ·
         <a href="<?php echo $this->escape(pm_Context::getActionUrl('index', 'nsp-off') . '?id=' . rawurlencode($this->id)); ?>"><?php echo $this->escape($this->lmsg('nspOffTitle')); ?></a>
     </p>

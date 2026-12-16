@@ -42,7 +42,7 @@ $url = function (string $action, array $params = []): string {
                 <td>
                     <?php foreach ($row['modules'] as $module): if (! $module['active']) { continue; } ?>
                         <?php echo $this->escape($module['name']); ?><br>
-                        <small><a href="<?php echo $url('plans', ['id' => $connection['id'], 'module' => $module['code']]); ?>"><?php echo $this->escape($this->lmsg('linkedPlansCount', ['count' => $module['plans']])); ?></a></small><br>
+                        <small><a href="<?php echo $url('plans', ['id' => $connection['id'], 'code' => $module['code']]); ?>"><?php echo $this->escape($this->lmsg('linkedPlansCount', ['count' => $module['plans']])); ?></a></small><br>
                     <?php endforeach; ?>
                     <a href="<?php echo $url('modules', ['id' => $connection['id']]); ?>"><?php echo $this->escape($this->lmsg('chooseModules')); ?></a>
                 </td>

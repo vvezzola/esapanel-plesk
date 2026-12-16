@@ -28,7 +28,7 @@ $url = function (string $action, array $params = []): string {
                 <td><?php echo $this->escape($this->lmsg(! $module['supported'] ? 'moduleLater' : ($module['active'] ? 'moduleOn' : 'moduleOff'))); ?></td>
                 <td>
                     <?php if ($module['active']): ?>
-                        <a href="<?php echo $url('plans', ['module' => $module['code']]); ?>"><?php echo $this->escape($this->lmsg('linkedPlansCount', ['count' => $module['plans']])); ?></a>
+                        <a href="<?php echo $url('plans', ['code' => $module['code']]); ?>"><?php echo $this->escape($this->lmsg('linkedPlansCount', ['count' => $module['plans']])); ?></a>
                     <?php endif; ?>
                 </td>
                 <td>
