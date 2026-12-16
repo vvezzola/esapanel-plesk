@@ -1,8 +1,8 @@
 <?php
 
 /**
- * The pages of the extension, for the administrator of Plesk only: the Esapanel connected, the service plans linked,
- * the customers waiting for a choice and the access of the customers to the Esapanel.
+ * The pages of the extension, for the administrator of Plesk only: the Esapanel connected, the modules used with
+ * their plans, the customers waiting for a choice and the access of the customers to the Esapanel.
  */
 class IndexController extends pm_Controller_Action
 {
@@ -36,9 +36,8 @@ class IndexController extends pm_Controller_Action
             $rows[] = [
                 'connection' => $connection,
                 'report' => $this->store->get('report.' . $id),
-                'links' => count((array) $this->store->get('links.' . $id, [])),
+                'modules' => $this->modules($connection),
                 'pending' => count((new Modules_Esapanel_Sync($this->store, $this->connections))->pending($id)),
-                'nsp_active' => (new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active'],
             ];
         }
 
@@ -79,7 +78,7 @@ class IndexController extends pm_Controller_Action
             try {
                 $connection = $this->connections->connect((string) $form->getValue('url'), (string) $form->getValue('key'));
                 $this->_status->addMessage('info', $this->lmsg('connected', ['url' => $connection['url']]));
-                $this->leave('plans', ['id' => $connection['id']]);
+                $this->leave('modules', ['id' => $connection['id']]);
             } catch (Modules_Esapanel_Exception $exception) {
                 $this->refuse($exception->getMessage());
             }
@@ -90,17 +89,52 @@ class IndexController extends pm_Controller_Action
     }
 
     /**
-     * Link the service plans of Plesk, of the administrator and of the resellers, to the plans of the Esapanel.
+     * The modules of an Esapanel: which ones are used from here, each with its plans.
      */
-    public function plansAction(): void
+    public function modulesAction(): void
     {
         $id = (string) $this->getRequest()->getParam('id');
 
         try {
+            $this->connections->refreshModules($id);
             $connection = $this->connections->find($id);
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('error', $exception->getMessage());
+            $this->leave('index');
+
+            return;
+        }
+
+        $this->view->pageTitle = $this->lmsg('modulesTitle', ['url' => $connection['url']]);
+        $this->view->id = $id;
+        $this->view->modules = $this->modules($connection);
+    }
+
+    /**
+     * Link the service plans of Plesk, of the administrator and of the resellers, to the plans of one module of the
+     * Esapanel.
+     */
+    public function plansAction(): void
+    {
+        $id = (string) $this->getRequest()->getParam('id');
+        $module = (string) $this->getRequest()->getParam('module');
+        $modules = new Modules_Esapanel_Modules($this->store);
+
+        try {
+            $connection = $this->connections->find($id);
+
+            if (! in_array($module, Modules_Esapanel_Modules::SUPPORTED, true) || ! in_array($module, $connection['modules'], true) || $modules->mode($id, $module) !== 'on') {
+                $this->leave('modules', ['id' => $id]);
+
+                return;
+            }
+
             $esapanelPlans = $this->connections->client($id)->call('GET', 'plans');
+            $links = $modules->links($id);
             Modules_Esapanel_Runner::rememberPlans($this->store, $id, $esapanelPlans);
-            $pleskPlans = (new Modules_Esapanel_Plesk())->plans();
+            $plesk = new Modules_Esapanel_Plesk();
+            $pleskPlans = $plesk->plans();
+            $counts = array_count_values(array_filter(array_column($plesk->subscriptions(), 'plan_guid')));
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
             $this->leave('index');
@@ -111,23 +145,23 @@ class IndexController extends pm_Controller_Action
         $options = ['' => $this->lmsg('notLinked')];
 
         foreach ($esapanelPlans as $plan) {
-            if (($plan['type'] ?? '') === 'client') {
+            if (Modules_Esapanel_Modules::offers($plan, $module)) {
                 $options[(string) $plan['id']] = (string) $plan['label'];
             }
         }
 
-        $links = (array) $this->store->get('links.' . $id, []);
         $form = new pm_Form_Simple();
 
         foreach ($pleskPlans as $guid => $plan) {
             $form->addElement('select', 'plan_' . md5($guid), [
                 'label' => $plan['owner'] === '' ? $plan['name'] : $this->lmsg('resellerPlan', ['plan' => $plan['name'], 'reseller' => $plan['owner']]),
+                'description' => $this->lmsg('planSubscriptions', ['count' => $counts[$guid] ?? 0]),
                 'multiOptions' => $options,
-                'value' => isset($links[$guid]) ? (string) $links[$guid] : '',
+                'value' => isset($links[$module][$guid]) ? (string) $links[$module][$guid] : '',
             ]);
         }
 
-        $form->addControlButtons(['sendTitle' => $this->lmsg('save'), 'cancelLink' => pm_Context::getBaseUrl()]);
+        $form->addControlButtons(['sendTitle' => $this->lmsg('save'), 'cancelLink' => pm_Context::getActionUrl('index', 'modules') . '?id=' . rawurlencode($id)]);
 
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             $chosen = [];
@@ -140,14 +174,15 @@ class IndexController extends pm_Controller_Action
                 }
             }
 
-            $this->store->set('links.' . $id, $chosen);
+            $modules->link($id, $module, $chosen);
             $this->_status->addMessage('info', $this->lmsg('plansSaved'));
-            $this->leave('index');
+            $this->leave('modules', ['id' => $id]);
         }
 
-        $this->view->pageTitle = $this->lmsg('plansTitle', ['url' => $connection['url']]);
+        $this->view->pageTitle = $this->lmsg('plansTitle', ['module' => $this->moduleName($module)]);
         $this->view->form = $form;
         $this->view->hasPlans = $pleskPlans !== [];
+        $this->view->offersPlans = count($options) > 1;
     }
 
     /**
@@ -313,8 +348,10 @@ class IndexController extends pm_Controller_Action
                     });
                     // The first reading at once: the page shows the zones found.
                     Modules_Esapanel_Runner::runNsp(true);
-                    $this->_status->addMessage('info', $this->lmsg('nspActivated'));
-                    $this->leave('nsp', ['id' => $id]);
+                    $hasPlans = ((new Modules_Esapanel_Modules($this->store))->links($id)['nsp'] ?? []) !== [];
+                    $this->_status->addMessage('info', $this->lmsg($hasPlans ? 'nspActivated' : 'nspActivatedPlans'));
+                    // Without plans no subscription has the module: they come next.
+                    $hasPlans ? $this->leave('nsp', ['id' => $id]) : $this->leave('plans', ['id' => $id, 'module' => 'nsp']);
                 } catch (Modules_Esapanel_Exception $exception) {
                     $this->refuse($exception->getMessage());
                 }
@@ -408,5 +445,40 @@ class IndexController extends pm_Controller_Action
     private function refuse(string $message): void
     {
         $this->_helper->json(['status' => 'error', 'statusMessages' => [['status' => 'error', 'content' => htmlspecialchars($message, ENT_NOQUOTES)]]]);
+    }
+
+    /**
+     * The modules an Esapanel offers, those the extension can use first.
+     *
+     * @param  array{id: string, modules: list<string>}  $connection
+     * @return list<array{code: string, name: string, supported: bool, active: bool, plans: int}>
+     */
+    private function modules(array $connection): array
+    {
+        $modules = new Modules_Esapanel_Modules($this->store);
+        $links = $modules->links($connection['id']);
+        $rows = [];
+
+        foreach ($connection['modules'] as $code) {
+            $supported = in_array($code, Modules_Esapanel_Modules::SUPPORTED, true);
+            $rows[] = [
+                'code' => $code,
+                'name' => $this->moduleName($code),
+                'supported' => $supported,
+                'active' => $supported && $modules->mode($connection['id'], $code) === 'on',
+                'plans' => count($links[$code] ?? []),
+            ];
+        }
+
+        usort($rows, function (array $one, array $other) {
+            return [$other['supported'], $one['name']] <=> [$one['supported'], $other['name']];
+        });
+
+        return $rows;
+    }
+
+    private function moduleName(string $code): string
+    {
+        return in_array($code, ['csp', 'cyp', 'drp', 'nsp', 'ucp', 'wfp'], true) ? $this->lmsg('module_' . $code) : strtoupper($code);
     }
 }

@@ -12,7 +12,8 @@ function sync_setup(): array
     $esapanel = new FakeEsapanel();
     $connections = new Modules_Esapanel_Connections($store, $esapanel);
     $id = $connections->connect('https://panel.example.com', 'key')['id'];
-    $store->set('links.' . $id, ['gold' => 6]);
+    $store->set('nsp.' . $id, ['active' => true]);
+    $store->set('links.' . $id, ['nsp' => ['gold' => 6]]);
 
     return [
         'store' => $store,
@@ -55,7 +56,7 @@ function test_a_subscription_with_a_linked_plan_gets_its_customer_and_subscripti
     same('Rossi Srl', $customer['name']);
     same('password', $customer['password_mode'], 'no invitation while the access of the customers is off');
     $subscription = array_values($s['esapanel']->subscriptions)[0];
-    same(['plesk:srv:subscription:1', 'rossi.example', 6, $customer['id']], [$subscription['external_ref'], $subscription['label'], $subscription['service_plan']['id'], $subscription['customer_id']]);
+    same(['plesk:srv:subscription:1:nsp', 'rossi.example', 6, $customer['id']], [$subscription['external_ref'], $subscription['label'], $subscription['service_plan']['id'], $subscription['customer_id']]);
 }
 
 function test_a_plan_not_linked_brings_nothing(): void
@@ -221,7 +222,7 @@ function test_a_subscription_removed_from_plesk_is_only_suspended(): void
 function test_a_change_of_plan_follows_and_a_plan_no_longer_linked_suspends(): void
 {
     $s = sync_setup();
-    $s['store']->set('links.' . $s['id'], ['gold' => 6, 'platinum' => 8]);
+    $s['store']->set('links.' . $s['id'], ['nsp' => ['gold' => 6, 'platinum' => 8]]);
     $s['sync']->run($s['id'], $s['plesk']);
     $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
 

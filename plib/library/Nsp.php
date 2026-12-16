@@ -61,12 +61,12 @@ class Modules_Esapanel_Nsp
      *   names: the zones are never chained from an Esapanel to its paired secondaries, every Esapanel is connected
      *   directly (decision of 16/12/26).
      *
-     * @return array{active: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>, unconnected: array<string, list<string>>}
+     * @return array{active: bool, withdrawn: bool, sent: array<int, array{hash: string, at: int, zones: int}>, acl_added: list<string>, secondary: array{addresses: list<string>, name_server: string, name_servers: list<string>, host: string, at: int}|null, results: array<int, array<string, mixed>>, report: array<string, mixed>|null, listed: array<string, array{subscription: int, label: string}>, leaving: array<string, int>, without_plan: list<string>, without_ns: list<string>, unconnected: array<string, list<string>>}
      */
     public function state(string $id): array
     {
         return (array) $this->store->get('nsp.' . $id, []) + [
-            'active' => false, 'sent' => [], 'acl_added' => [], 'secondary' => null, 'results' => [], 'report' => null,
+            'active' => false, 'withdrawn' => false, 'sent' => [], 'acl_added' => [], 'secondary' => null, 'results' => [], 'report' => null,
             'listed' => [], 'leaving' => [], 'without_plan' => [], 'without_ns' => [], 'unconnected' => [],
         ];
     }
@@ -85,6 +85,7 @@ class Modules_Esapanel_Nsp
     {
         $state = $this->state($id);
         $state['active'] = true;
+        $state['withdrawn'] = false;
         $this->save($id, $state);
     }
 
@@ -120,6 +121,8 @@ class Modules_Esapanel_Nsp
 
         $plesk->disallowTransfer($state['acl_added']);
         $state['active'] = false;
+        // Withdrawn, the next synchronization suspends the subscriptions too; left, they stay as they are.
+        $state['withdrawn'] = $withdraw;
         $state['acl_added'] = [];
         $state['unconnected'] = [];
 
@@ -140,13 +143,14 @@ class Modules_Esapanel_Nsp
      */
     public function subscriptions(string $id): array
     {
-        $map = (array) $this->store->get('map.' . $id, []);
         $plans = (array) $this->store->get('plans.' . $id, []);
         $subscriptions = [];
 
-        foreach ((array) ($map['subscriptions'] ?? []) as $pleskId => $mapped) {
-            if (! $mapped['gone'] && in_array('nsp.dns', (array) ($plans[$mapped['plan']] ?? []), true)) {
-                $subscriptions[(int) $pleskId] = ['id' => (int) $mapped['id'], 'label' => (string) $mapped['label']];
+        foreach ((new Modules_Esapanel_Modules($this->store))->map($id)['subscriptions'] as $pleskId => $entries) {
+            foreach ($entries as $mapped) {
+                if (! $mapped['gone'] && in_array('nsp', $mapped['modules'], true) && in_array('nsp.dns', (array) ($plans[$mapped['plan']] ?? []), true)) {
+                    $subscriptions[(int) $pleskId] = ['id' => (int) $mapped['id'], 'label' => (string) $mapped['label']];
+                }
             }
         }
 
