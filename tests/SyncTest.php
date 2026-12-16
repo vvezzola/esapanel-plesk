@@ -89,7 +89,7 @@ function test_with_the_access_of_the_customers_on_the_owner_is_invited(): void
     same(false, isset($customer['password']));
 }
 
-function test_the_subscriptions_of_the_administrator_of_plesk_are_left_out(): void
+function test_the_subscriptions_of_the_administrator_of_plesk_are_own_subscriptions_of_the_administrator_of_the_esapanel(): void
 {
     $s = sync_setup();
     $s['plesk']['subscriptions'] = [
@@ -98,9 +98,10 @@ function test_the_subscriptions_of_the_administrator_of_plesk_are_left_out(): vo
     ];
     $report = $s['sync']->run($s['id'], $s['plesk']);
 
-    same(2, $report['administrator_left_out'], 'also those without an owner in the answer of Plesk');
     same([], $report['errors']);
-    same([], $s['esapanel']->subscriptions);
+    same(0, $report['customers_created'], 'no customer for the administrator');
+    same(2, $report['subscriptions_created'], 'also those without an owner in the answer of Plesk');
+    same([1, 1], array_values(array_map(fn (array $subscription) => $subscription['customer_id'], $s['esapanel']->subscriptions)));
 }
 
 function test_running_again_creates_nothing_more(): void

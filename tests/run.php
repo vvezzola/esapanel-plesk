@@ -12,6 +12,7 @@ spl_autoload_register(function (string $class): void {
 });
 
 require __DIR__ . '/FakeEsapanel.php';
+require __DIR__ . '/FakePlesk.php';
 
 foreach (glob(__DIR__ . '/*Test.php') as $file) {
     require $file;

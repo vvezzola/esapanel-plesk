@@ -14,7 +14,7 @@ The modules come one at a time:
 
 | Module | What it does in Plesk | State |
 |---|---|---|
-| NSP (Name Server) | Secondary DNS for the domains the administrator chooses | in development |
+| NSP (Name Server) | Secondary DNS for the domains the administrator chooses | ready to try |
 | WFP (Web File) | The FTP storage of a subscription, over FTPS, set to an account of the Esapanel | planned |
 
 ## Connect an Esapanel
@@ -32,7 +32,19 @@ From then on, every 5 minutes (or with **Synchronize now**):
 
 New customers cannot sign in to the Esapanel unless the setting **Customers can sign in to the Esapanel** is on: then they receive an email to choose their password.
 
-Not in this version: the customers of the resellers of Plesk, and the subscriptions of the administrator of Plesk.
+The subscriptions of the administrator of Plesk become own subscriptions of the administrator of the Esapanel (Esapanel 1.1 or later).
+
+Not in this version: the customers of the resellers of Plesk.
+
+## Secondary DNS (NSP)
+
+For the subscriptions whose plan in the Esapanel has the service Secondary DNS:
+
+1. Open **Extensions › Esapanel › Secondary DNS** and activate it. The extension allows the secondary of the Esapanel to transfer the zones of Plesk (the address goes into the transfer list of the DNS settings of Plesk).
+2. Choose the domains to put on the secondary: subscriptions, added domains, subdomains with a zone of their own and domain aliases whose zone Plesk serves as primary. With **Add new domains by themselves**, a domain created later in a subscription with the service goes on the secondary without being chosen.
+3. Every minute the extension sends to the Esapanel the list of each subscription, only when it changed (and again once a day). The page shows the state of every zone on the secondary, the zones the Esapanel refused and why, and the domains whose zone lacks the NS record of the secondary: without it Plesk does not notify the changes, and the secondary takes them only at the refresh of the zone.
+
+**Deactivate the secondary DNS** asks whether to leave the zones on the secondary or to withdraw them; the transfer addresses the extension added go away.
 
 ## Requirements
 

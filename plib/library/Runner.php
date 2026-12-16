@@ -1,8 +1,8 @@
 <?php
 
 /**
- * The synchronization of every connected Esapanel, one run at a time: the scheduled task (every 5 minutes) and the
- * button Synchronize now use it.
+ * The scheduled work, one run at a time: the synchronization of the customers and subscriptions (every 5 minutes, and
+ * the button Synchronize now) and the lists of NSP (every minute).
  */
 class Modules_Esapanel_Runner
 {
@@ -13,27 +13,47 @@ class Modules_Esapanel_Runner
      */
     public static function runAll(): ?array
     {
-        $lock = fopen(pm_Context::getVarDir() . 'sync.lock', 'c');
+        $lock = @fopen(pm_Context::getVarDir() . 'sync.lock', 'c');
+        $store = new Modules_Esapanel_Store();
+        $connections = new Modules_Esapanel_Connections($store);
+        $results = [];
 
-        if ($lock === false || ! flock($lock, LOCK_EX | LOCK_NB)) {
+        if ($lock === false) {
+            // Never silent: the page shows that the synchronization did not run.
+            foreach (array_keys($connections->all()) as $id) {
+                $results[$id] = ['at' => gmdate('c'), 'failed' => 'The extension cannot open its file ' . pm_Context::getVarDir() . 'sync.lock: check that it belongs to psaadm.'];
+                $store->set('report.' . $id, $results[$id]);
+            }
+
+            return $results;
+        }
+
+        if (! flock($lock, LOCK_EX | LOCK_NB)) {
             return null;
         }
 
         try {
-            $store = new Modules_Esapanel_Store();
-            $connections = new Modules_Esapanel_Connections($store);
             $sync = new Modules_Esapanel_Sync($store, $connections);
-            $results = [];
 
             if ($connections->all() === []) {
                 return [];
             }
 
-            $plesk = (new Modules_Esapanel_Plesk())->snapshot();
+            try {
+                $plesk = (new Modules_Esapanel_Plesk())->snapshot();
+            } catch (Modules_Esapanel_Exception $exception) {
+                foreach (array_keys($connections->all()) as $id) {
+                    $results[$id] = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];
+                    $store->set('report.' . $id, $results[$id]);
+                }
+
+                return $results;
+            }
 
             foreach (array_keys($connections->all()) as $id) {
                 try {
                     $results[$id] = $sync->run($id, $plesk);
+                    self::rememberPlans($store, $id, $connections->client($id)->call('GET', 'plans'));
                 } catch (Modules_Esapanel_Exception $exception) {
                     $results[$id] = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];
                     $store->set('report.' . $id, $results[$id]);
@@ -41,6 +61,67 @@ class Modules_Esapanel_Runner
             }
 
             return $results;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * The services of the plans of an Esapanel, to know which subscriptions have NSP.
+     *
+     * @param  list<array<string, mixed>>  $plans
+     */
+    public static function rememberPlans(Modules_Esapanel_Store $store, string $id, array $plans): void
+    {
+        $services = [];
+
+        foreach ($plans as $plan) {
+            $services[(int) $plan['id']] = array_values(array_map(function (array $service) {
+                return (string) $service['code'];
+            }, (array) ($plan['services'] ?? [])));
+        }
+
+        $store->set('plans.' . $id, $services);
+    }
+
+    /**
+     * Send the lists of NSP of every connection where it is active.
+     */
+    public static function runNsp(): void
+    {
+        $lock = @fopen(pm_Context::getVarDir() . 'nsp.lock', 'c');
+        $store = new Modules_Esapanel_Store();
+        $connections = new Modules_Esapanel_Connections($store);
+        $nsp = new Modules_Esapanel_Nsp($store, $connections);
+
+        if ($lock === false) {
+            // Never silent: the page shows that nothing was sent.
+            foreach (array_keys($connections->all()) as $id) {
+                $state = $nsp->state($id);
+                $state['report'] = ['at' => gmdate('c'), 'sent' => 0, 'errors' => ['The extension cannot open its file ' . pm_Context::getVarDir() . 'nsp.lock: check that it belongs to psaadm.'], 'failed' => true];
+                $store->set('nsp.' . $id, $state);
+            }
+
+            return;
+        }
+
+        if (! flock($lock, LOCK_EX | LOCK_NB)) {
+            return;
+        }
+
+        try {
+            $plesk = new Modules_Esapanel_Plesk();
+
+            foreach (array_keys($connections->all()) as $id) {
+                try {
+                    $nsp->run($id, $plesk);
+                } catch (Modules_Esapanel_Exception $exception) {
+                    $state = $nsp->state($id);
+                    $state['report'] = ['at' => gmdate('c'), 'sent' => 0, 'errors' => [$exception->getMessage()], 'failed' => true];
+                    $store->set('nsp.' . $id, $state);
+                }
+            }
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);

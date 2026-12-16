@@ -36,7 +36,12 @@ $url = function (string $action, array $params = []): string {
                     <?php echo $this->escape($connection['url']); ?><br>
                     <small><?php echo $this->escape($connection['customer_name'] . ' · ' . $connection['account']); ?></small>
                 </td>
-                <td><?php echo $this->escape(strtoupper(implode(', ', $connection['modules']))); ?></td>
+                <td>
+                    <?php echo $this->escape(strtoupper(implode(', ', $connection['modules']))); ?>
+                    <?php if (in_array('nsp', $connection['modules'], true)): ?>
+                        <br><a href="<?php echo $url('nsp', ['id' => $connection['id']]); ?>"><?php echo $this->escape($this->lmsg($row['nsp_active'] ? 'nspLink' : 'nspActivateLink')); ?></a>
+                    <?php endif; ?>
+                </td>
                 <td><a href="<?php echo $url('plans', ['id' => $connection['id']]); ?>"><?php echo (int) $row['links']; ?></a></td>
                 <td>
                     <?php if ($report === null): ?>
@@ -49,9 +54,6 @@ $url = function (string $action, array $params = []): string {
                             'customers' => $report['customers_created'], 'subscriptions' => $report['subscriptions_created'],
                             'updated' => $report['updated'], 'suspended' => $report['suspended'], 'reactivated' => $report['reactivated'],
                         ])); ?></small>
-                        <?php if (($report['administrator_left_out'] ?? 0) > 0): ?>
-                            <br><small><?php echo $this->escape($this->lmsg('administratorLeftOut', ['count' => $report['administrator_left_out']])); ?></small>
-                        <?php endif; ?>
                         <?php if ($report['resellers_left_out'] > 0): ?>
                             <br><small><?php echo $this->escape($this->lmsg('resellersLeftOut', ['count' => $report['resellers_left_out']])); ?></small>
                         <?php endif; ?>

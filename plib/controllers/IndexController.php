@@ -38,6 +38,7 @@ class IndexController extends pm_Controller_Action
                 'report' => $this->store->get('report.' . $id),
                 'links' => count((array) $this->store->get('links.' . $id, [])),
                 'pending' => count((new Modules_Esapanel_Sync($this->store, $this->connections))->pending($id)),
+                'nsp_active' => (new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active'],
             ];
         }
 
@@ -95,6 +96,7 @@ class IndexController extends pm_Controller_Action
         try {
             $connection = $this->connections->find($id);
             $esapanelPlans = $this->connections->client($id)->call('GET', 'plans');
+            Modules_Esapanel_Runner::rememberPlans($this->store, $id, $esapanelPlans);
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
             $this->_helper->redirector('index');
@@ -220,6 +222,13 @@ class IndexController extends pm_Controller_Action
             return;
         }
 
+        if ((new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active']) {
+            $this->_status->addMessage('warning', $this->lmsg('nspFirst'));
+            $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+
+            return;
+        }
+
         $form = new pm_Form_Simple();
         $form->addControlButtons(['sendTitle' => $this->lmsg('disconnect'), 'cancelLink' => pm_Context::getBaseUrl()]);
 
@@ -230,6 +239,148 @@ class IndexController extends pm_Controller_Action
         }
 
         $this->view->pageTitle = $this->lmsg('disconnectTitle', ['url' => $connection['url']]);
+        $this->view->form = $form;
+    }
+
+    /**
+     * NSP: activate it, choose the domains for the secondary, see their state.
+     */
+    public function nspAction(): void
+    {
+        $id = (string) $this->getRequest()->getParam('id');
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+
+        try {
+            $connection = $this->connections->find($id);
+
+            if (! $nsp->offered($id)) {
+                throw new Modules_Esapanel_Exception($this->lmsg('nspNotOffered'));
+            }
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('error', $exception->getMessage());
+            $this->_helper->redirector('index');
+
+            return;
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspTitle', ['url' => $connection['url']]);
+        $this->view->id = $id;
+        $state = $nsp->state($id);
+        $this->view->state = $state;
+
+        if (! $state['active']) {
+            $form = new pm_Form_Simple();
+            $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getBaseUrl()]);
+
+            if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
+                $nsp->activate($id);
+                $this->_status->addMessage('info', $this->lmsg('nspActivated'));
+                $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+            }
+
+            $this->view->form = $form;
+
+            return;
+        }
+
+        $plesk = new Modules_Esapanel_Plesk();
+        $subscriptions = $nsp->subscriptions($id);
+
+        try {
+            $domains = $nsp->eligible($id, $plesk->domains());
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('error', $exception->getMessage());
+            $domains = [];
+        }
+
+        $options = [];
+
+        foreach ($domains as $name => $domain) {
+            $options[$name] = $name . ' · ' . $subscriptions[$domain['webspace_id']]['label'];
+        }
+
+        $form = new pm_Form_Simple();
+        $form->addElement('multiCheckbox', 'domains', [
+            'label' => $this->lmsg('nspDomains'),
+            'multiOptions' => $options,
+            'value' => array_values(array_intersect(array_keys($options), array_keys($state['chosen']))),
+        ]);
+        $form->addElement('checkbox', 'auto_add', ['label' => $this->lmsg('nspAutoAdd'), 'description' => $this->lmsg('nspAutoAddHint'), 'value' => $state['auto_add']]);
+        $form->addControlButtons(['sendTitle' => $this->lmsg('save'), 'cancelLink' => pm_Context::getBaseUrl()]);
+
+        if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
+            // The choices of domains not shown now (another subscription, a zone switched off) stay as they were.
+            $kept = array_diff(array_keys($state['chosen']), array_keys($options));
+            $nsp->choose($id, array_merge($kept, array_values((array) $form->getValue('domains'))), (bool) $form->getValue('auto_add'));
+            Modules_Esapanel_Runner::runNsp();
+            $this->_status->addMessage('info', $this->lmsg('nspSaved'));
+            $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+        }
+
+        // The state of each zone on the secondary, and the zones without the name server of the secondary.
+        $zones = [];
+        $client = $this->connections->client($id);
+
+        foreach ($subscriptions as $subscription) {
+            try {
+                foreach ((array) ($client->call('GET', 'subscriptions/' . $subscription['id'] . '/nsp/secondary/zones')['zones'] ?? []) as $zone) {
+                    $zones[(string) $zone['zone']] = $zone;
+                }
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('warning', $subscription['label'] . ': ' . $exception->getMessage());
+            }
+        }
+
+        $chosen = array_intersect_key($domains, $state['chosen']);
+        $nameServer = $state['secondary']['name_server'] ?? '';
+        $withoutNs = [];
+
+        if ($nameServer !== '' && $chosen !== []) {
+            try {
+                foreach ($plesk->nameServers($chosen) as $name => $servers) {
+                    if (! in_array(strtolower($nameServer), $servers, true)) {
+                        $withoutNs[] = $name;
+                    }
+                }
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('warning', $exception->getMessage());
+            }
+        }
+
+        $this->view->form = $form;
+        $this->view->chosen = $chosen;
+        $this->view->zones = $zones;
+        $this->view->nameServer = $nameServer;
+        $this->view->withoutNs = $withoutNs;
+        $this->view->hasSubscriptions = $subscriptions !== [];
+    }
+
+    /**
+     * Switch NSP off: leave the zones on the secondary until their expiry, or withdraw them.
+     */
+    public function nspOffAction(): void
+    {
+        $id = (string) $this->getRequest()->getParam('id');
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+        $form = new pm_Form_Simple();
+        $form->addElement('radio', 'zones', [
+            'label' => $this->lmsg('nspOffZones'),
+            'multiOptions' => ['leave' => $this->lmsg('nspOffLeave'), 'withdraw' => $this->lmsg('nspOffWithdraw')],
+            'value' => 'leave',
+        ]);
+        $form->addControlButtons(['sendTitle' => $this->lmsg('deactivate'), 'cancelLink' => pm_Context::getActionUrl('index', 'nsp') . '?id=' . rawurlencode($id)]);
+
+        if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
+            try {
+                $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
+                $this->_status->addMessage('info', $this->lmsg('nspDeactivated'));
+                $this->_helper->redirector('index');
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('error', $exception->getMessage());
+            }
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspOffTitle');
         $this->view->form = $form;
     }
 }
