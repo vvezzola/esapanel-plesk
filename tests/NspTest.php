@@ -326,3 +326,18 @@ function test_an_esapanel_that_does_not_give_its_name_servers_tells_nothing(): v
 
     same([], $s['nsp']->state($s['id'])['unconnected']);
 }
+
+function test_switching_off_forgets_the_zones_naming_a_name_server_not_connected(): void
+{
+    $s = nsp_setup();
+    $s['plesk']->add('verdi.example', 1, ['ns3.example.net']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+    same(['verdi.example' => ['ns3.example.net']], $s['nsp']->state($s['id'])['unconnected']);
+
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+    same([], $s['nsp']->state($s['id'])['unconnected']);
+
+    $s['nsp']->activate($s['id']);
+    same([], $s['nsp']->state($s['id'])['unconnected'], 'activated again, the list comes back only with the next reading');
+}
