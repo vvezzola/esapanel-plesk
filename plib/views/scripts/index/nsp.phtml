@@ -11,7 +11,14 @@ $report = $state['report'];
     <p><?php echo $this->escape($this->lmsg('nspIntro')); ?></p>
     <ul>
         <li><?php echo $this->escape($this->lmsg('nspActivateTransfer')); ?></li>
-        <li><?php echo $this->escape($this->lmsg('nspActivateNoDomain')); ?></li>
+        <?php if ($this->chosenBefore !== []): ?>
+            <li><?php echo $this->escape($this->lmsg('nspReactivateChosen', ['count' => count($this->chosenBefore), 'domains' => implode(', ', array_slice($this->chosenBefore, 0, 10)) . (count($this->chosenBefore) > 10 ? ', …' : '')])); ?></li>
+        <?php elseif (! $state['auto_add']): ?>
+            <li><?php echo $this->escape($this->lmsg('nspActivateNoDomain')); ?></li>
+        <?php endif; ?>
+        <?php if ($state['auto_add']): ?>
+            <li><?php echo $this->escape($this->lmsg('nspReactivateAutoAdd')); ?></li>
+        <?php endif; ?>
         <li><?php echo $this->escape($this->lmsg('nspActivateNs')); ?></li>
     </ul>
     <?php echo $this->form; ?>

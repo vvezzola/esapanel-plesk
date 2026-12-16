@@ -3,7 +3,8 @@
 /**
  * NSP, the secondary DNS of the Esapanel, for the domains of Plesk the administrator chooses (NSP 04, N3).
  *
- * - Switched off until the administrator activates it; activating it puts no domain on the secondary.
+ * - Switched off until the administrator activates it; activating it puts no domain on the secondary. Switching it
+ *   off is a pause: activated again, the domains chosen before go back, and the page says which before activating.
  * - Every minute the extension reads the zones of Plesk and sends, for each subscription of the Esapanel with NSP, the
  *   whole list of its chosen domains whose zone Plesk serves as primary and switched on, with their addresses: when
  *   the list changed, when the administrator saves the choice, again after 15 minutes when the Esapanel refused some
@@ -130,6 +131,18 @@ class Modules_Esapanel_Nsp
         }
 
         $this->save($id, $state);
+    }
+
+    /**
+     * The domains chosen before that are still in Plesk, in a subscription with NSP: those that go back on the
+     * secondary when NSP is activated again. Switching NSP off keeps the choice, as a pause.
+     *
+     * @param  array<string, array{key: string, name: string, webspace_id: int, address: string}>  $domains
+     * @return list<string>
+     */
+    public function chosenBefore(string $id, array $domains): array
+    {
+        return array_keys(array_intersect_key($this->eligible($id, $domains), $this->state($id)['chosen']));
     }
 
     /**

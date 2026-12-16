@@ -231,3 +231,18 @@ function test_switching_off_and_leaving_the_zones_sends_nothing(): void
     same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
     same(['192.0.2.1'], $s['plesk']->acl);
 }
+
+function test_activating_again_after_a_pause_puts_back_the_domains_chosen_before(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->choose($s['id'], ['rossi.example', 'gone.example'], false);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->deactivate($s['id'], true, $s['plesk']);
+
+    same(['rossi.example'], $s['nsp']->chosenBefore($s['id'], $s['plesk']->domains()), 'only those still in Plesk, for the page');
+
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1060);
+    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
+}

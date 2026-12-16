@@ -269,6 +269,14 @@ class IndexController extends pm_Controller_Action
         $this->view->state = $state;
 
         if (! $state['active']) {
+            // Activated again after a pause: the page says which choices come back before they do.
+            try {
+                $chosenBefore = $state['chosen'] === [] ? [] : $nsp->chosenBefore($id, (new Modules_Esapanel_Plesk())->domains());
+            } catch (Modules_Esapanel_Exception $exception) {
+                $chosenBefore = array_keys($state['chosen']);
+            }
+
+            $this->view->chosenBefore = $chosenBefore;
             $form = new pm_Form_Simple();
             $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getBaseUrl()]);
 
@@ -277,7 +285,7 @@ class IndexController extends pm_Controller_Action
                     Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
                         $nsp->activate($id);
                     });
-                    $this->_status->addMessage('info', $this->lmsg('nspActivated'));
+                    $this->_status->addMessage('info', $this->lmsg($chosenBefore === [] && ! $state['auto_add'] ? 'nspActivated' : 'nspReactivated'));
                     $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
                 } catch (Modules_Esapanel_Exception $exception) {
                     $this->_status->addMessage('error', $exception->getMessage());

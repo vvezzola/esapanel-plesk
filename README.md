@@ -44,7 +44,7 @@ For the subscriptions whose plan in the Esapanel has the service Secondary DNS:
 2. Choose the domains to put on the secondary: subscriptions, added domains, subdomains with a zone of their own and domain aliases whose zone Plesk serves as primary. With **Add new domains by themselves**, a domain created later in a subscription with the service goes on the secondary without being chosen.
 3. Every minute the extension sends to the Esapanel the list of each subscription when it changed (domains or their addresses) and when you save the choice; a list with refused zones goes again after 15 minutes, any other once a day. The page shows the state of every zone on the secondary, the zones the Esapanel refused and why, and the domains whose zone lacks the NS record of the secondary: without it Plesk does not notify the changes, and the secondary takes them only at the refresh of the zone.
 
-**Deactivate the secondary DNS** asks whether to leave the zones on the secondary or to withdraw them; the transfer addresses the extension added go away. Removing the extension takes them away too, and stops if Plesk does not let them go.
+**Deactivate the secondary DNS** asks whether to leave the zones on the secondary or to withdraw them; the transfer addresses the extension added go away. It is a pause: the choice of the domains stays, and activating NSP again puts them back on the secondary, as the page says before you activate it. Removing the extension takes them away too, and stops if Plesk does not let them go.
 
 ## Requirements
 
