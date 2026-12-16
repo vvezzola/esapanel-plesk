@@ -7,7 +7,7 @@ The Plesk extension of [Esapanel](https://esapanel.com): it connects a Plesk ser
 ## What it does
 
 - One extension for every module of Esapanel. It shows only the services that the connected Esapanel offers, and nothing is switched on until the administrator of Plesk activates it.
-- One reseller in the Esapanel for each Plesk server: the customers, resellers and subscriptions of Plesk follow under it, with the service plans of Plesk linked to the plans of Esapanel.
+- One reseller in the Esapanel for each Plesk server: the customers, resellers and subscriptions of Plesk follow under it, with the service plans of Plesk linked, module by module, to the plans of Esapanel.
 - It needs an Esapanel with a Provider licence.
 
 The modules come one at a time:
@@ -21,11 +21,16 @@ The modules come one at a time:
 
 1. In the Esapanel, the administrator creates a **reseller for the Plesk server** with a reseller plan (without it the reseller can have no customers) and the client plans to link, and an **API account of that reseller** with the role **Hosting panel** and the address of the Plesk server in its allowed addresses, then its key. Every Plesk server has its own reseller: never connect two servers with the same one.
 2. In Plesk, open **Extensions › Esapanel › Connect an Esapanel** and write the address of the Esapanel and the key. The key is kept encrypted.
-3. Link the service plans of Plesk, those of the administrator and those of the resellers, to the plans of the Esapanel.
+3. The extension shows the modules that Esapanel offers: activate those to use.
+4. For each module activated, link the service plans of Plesk, those of the administrator and those of the resellers, to the plans of the Esapanel that have the module.
+
+A subscription of Plesk has one subscription in the Esapanel for each plan linked: with one plan for NSP and another for WFP it has two, under the same customer, and each module can be switched off on its own. The same plan linked for two modules is one subscription.
+
+Esapanel is also in the menu of the administrator of Plesk, under **Links to Additional Services**.
 
 From then on, every 5 minutes (or with **Synchronize now**):
 
-- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the linked plan. Every customer and every reseller of Plesk with such a subscription becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
+- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the plan linked for each active module. Every customer and every reseller of Plesk with such a subscription becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
 - a customer of Plesk with the email of a customer the reseller of the server already has waits for the choice of the administrator: link it to that customer, or create a new one;
 - suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
 - names and emails changed in Plesk change in the Esapanel.
@@ -35,6 +40,8 @@ New customers cannot sign in to the Esapanel unless the setting **Customers can 
 The subscriptions of the administrator of Plesk become own subscriptions of the reseller of the server (Esapanel 1.1 or later).
 
 An Esapanel connected before version 0.4.0, with an account of its administrator, no longer works, for the customers and for the secondary DNS: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
+
+The plans linked before version 0.5.0 are kept, each under the modules it has, with the subscriptions already created.
 
 ## Secondary DNS (NSP)
 
@@ -47,7 +54,7 @@ For the subscriptions whose plan in the Esapanel has the service Secondary DNS:
 
 The zones are never passed on from an Esapanel to its paired secondaries: every Esapanel whose name servers the zones name must be connected directly, each with its own connection.
 
-**Deactivate the secondary DNS** asks whether to leave the zones on the secondary or to withdraw them; the transfer addresses the extension added go away. Activated again, the zones that name the secondary go back on it. Removing the extension takes the transfer addresses away too, and stops if Plesk does not let them go.
+**Deactivate the secondary DNS** asks whether to leave the zones on the secondary and the subscriptions active, or to withdraw the zones and suspend the subscriptions used only for this module; the transfer addresses the extension added go away. Activated again, the zones that name the secondary go back on it. Removing the extension takes the transfer addresses away too, and stops if Plesk does not let them go.
 
 ## Requirements
 
