@@ -31,6 +31,9 @@ class FakeEsapanel
     /** @var list<string> zones another primary already has */
     public $taken = [];
 
+    /** @var int|null the status GET plans answers, to simulate a failure of that call only */
+    public $plansDown = null;
+
     /** @var int|null the status every call answers, to simulate a panel that does not answer */
     public $down = null;
 
@@ -62,6 +65,10 @@ class FakeEsapanel
         }
 
         if ($method === 'GET' && $path === 'plans') {
+            if ($this->plansDown !== null) {
+                return [$this->plansDown, json_encode(['message' => 'Server Error'])];
+            }
+
             return $this->ok($this->plans);
         }
 

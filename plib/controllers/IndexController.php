@@ -336,11 +336,12 @@ class IndexController extends pm_Controller_Action
         try {
             $client = $this->connections->client($id);
         } catch (Modules_Esapanel_Exception $exception) {
+            // Without the key the states are not read; the choice of the domains stays possible.
             $this->_status->addMessage('warning', $exception->getMessage());
-            $subscriptions = [];
+            $client = null;
         }
 
-        foreach ($subscriptions as $subscription) {
+        foreach ($client === null ? [] : $subscriptions as $subscription) {
             try {
                 foreach ((array) ($client->call('GET', 'subscriptions/' . $subscription['id'] . '/nsp/secondary/zones')['zones'] ?? []) as $zone) {
                     $zones[(string) $zone['zone']] = $zone;

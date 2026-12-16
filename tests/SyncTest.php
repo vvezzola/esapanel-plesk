@@ -268,3 +268,20 @@ function test_a_customer_of_plesk_without_email_stops_only_its_subscription(): v
     same(['rossi.example: its customer rossi has no email in Plesk.'], $report['errors']);
     same(1, $report['subscriptions_created'], 'bianchi.example created anyway');
 }
+
+function test_a_failure_reading_the_plans_keeps_the_synchronization_and_the_plans_read_before(): void
+{
+    $s = sync_setup();
+    $connections = new Modules_Esapanel_Connections($s['store'], $s['esapanel']);
+    $s['store']->set('plans.' . $s['id'], [6 => ['nsp.dns']]);
+    $s['esapanel']->plansDown = 500;
+    $report = Modules_Esapanel_Runner::syncConnection($s['store'], $connections, $s['sync'], $s['id'], $s['plesk']);
+
+    same(false, isset($report['failed']));
+    same(1, $report['subscriptions_created']);
+    same(1, count(array_filter($report['errors'], function (string $error) {
+        return strpos($error, 'Plans: ') === 0;
+    })));
+    same($report, $s['store']->get('report.' . $s['id']));
+    same([6 => ['nsp.dns']], $s['store']->get('plans.' . $s['id']));
+}

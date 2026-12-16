@@ -51,22 +51,7 @@ class Modules_Esapanel_Runner
             }
 
             foreach (array_keys($connections->all()) as $id) {
-                try {
-                    $results[$id] = $sync->run($id, $plesk);
-                } catch (Modules_Esapanel_Exception $exception) {
-                    $results[$id] = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];
-                    $store->set('report.' . $id, $results[$id]);
-
-                    continue;
-                }
-
-                // The plans apart: when they cannot be read, the synchronization done stays in the report, with the error.
-                try {
-                    self::rememberPlans($store, $id, $connections->client($id)->call('GET', 'plans'));
-                } catch (Modules_Esapanel_Exception $exception) {
-                    $results[$id]['errors'][] = 'Plans: ' . $exception->getMessage();
-                    $store->set('report.' . $id, $results[$id]);
-                }
+                $results[$id] = self::syncConnection($store, $connections, $sync, $id, $plesk);
             }
 
             return $results;
@@ -74,6 +59,34 @@ class Modules_Esapanel_Runner
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /**
+     * Synchronize one connection, then read the plans of its Esapanel. The plans apart: when they cannot be read, the
+     * synchronization done stays in the report with the error, and the plans read last time stay.
+     *
+     * @param  array<string, mixed>  $plesk  the snapshot of Plesk
+     * @return array<string, mixed> the report, or the error
+     */
+    public static function syncConnection(Modules_Esapanel_Store $store, Modules_Esapanel_Connections $connections, Modules_Esapanel_Sync $sync, string $id, array $plesk): array
+    {
+        try {
+            $report = $sync->run($id, $plesk);
+        } catch (Modules_Esapanel_Exception $exception) {
+            $report = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];
+            $store->set('report.' . $id, $report);
+
+            return $report;
+        }
+
+        try {
+            self::rememberPlans($store, $id, $connections->client($id)->call('GET', 'plans'));
+        } catch (Modules_Esapanel_Exception $exception) {
+            $report['errors'][] = 'Plans: ' . $exception->getMessage();
+            $store->set('report.' . $id, $report);
+        }
+
+        return $report;
     }
 
     /**
