@@ -278,6 +278,11 @@ function test_a_connection_made_with_an_account_of_the_administrator_is_not_sync
         $s['sync']->run($s['id'], $s['plesk']);
     }, 'connect it again with the account of the reseller');
     same([], posts($s['esapanel']));
+
+    $s['store']->set('nsp.' . $s['id'], ['active' => true]);
+    fails(function () use ($s) {
+        (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->run($s['id'], new FakePlesk());
+    }, 'connect it again with the account of the reseller');
 }
 
 function test_an_esapanel_that_does_not_answer_stops_the_run(): void

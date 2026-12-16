@@ -60,14 +60,7 @@ class Modules_Esapanel_Sync
      */
     public function run(string $id, array $plesk): array
     {
-        $connection = $this->connections->find($id);
-
-        // Connected before the 0.4.0, with an account of the administrator: the customers of Plesk would become its own.
-        if (($connection['tier'] ?? null) !== 'reseller') {
-            throw new Modules_Esapanel_Exception('This Esapanel was connected with an account of its administrator: disconnect it and connect it again with the account of the reseller of this server.', -1);
-        }
-
-        $this->serverResellerId = (int) $connection['customer_id'];
+        $this->serverResellerId = (int) $this->connections->ofReseller($id)['customer_id'];
         $this->client = $this->connections->client($id);
         $this->prefix = 'plesk:' . $plesk['server_guid'] . ':';
         $this->map = $this->store->get('map.' . $id, []) + ['customers' => [], 'customer_info' => [], 'subscriptions' => [], 'pending' => [], 'decisions' => []];

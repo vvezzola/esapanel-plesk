@@ -170,6 +170,7 @@ class Modules_Esapanel_Nsp
             return null;
         }
 
+        $this->connections->ofReseller($id);
         $report = ['at' => gmdate('c'), 'sent' => 0, 'errors' => []];
         $client = $this->connections->client($id);
         $subscriptions = $this->subscriptions($id);

@@ -24,6 +24,23 @@ class pm_ApiRpc
 }
 
 /**
+ * The licence of Plesk: with the resellers, unless a test takes them away.
+ */
+class pm_License
+{
+    /** @var bool */
+    public static $resellers = true;
+
+    /**
+     * @return mixed
+     */
+    public function getProperty(string $name)
+    {
+        return $name === 'can-manage-resellers' ? self::$resellers : null;
+    }
+}
+
+/**
  * A Plesk with the customer rossi of the administrator, the reseller verdihost and the customer bianchi of verdihost.
  */
 function plesk_with_a_reseller(): Modules_Esapanel_Plesk
@@ -94,4 +111,22 @@ function test_a_subscription_that_cannot_be_read_stops_the_reading_instead_of_lo
 
     pm_ApiRpc::$answers[$request] = '<webspace><get><result><status>error</status><errcode>1013</errcode><errtext>Not found</errtext></result></get></webspace>';
     same([], $plesk->subscriptions(), 'none at all is not an error');
+}
+
+function test_a_refused_list_of_resellers_means_none_only_on_an_edition_without_them(): void
+{
+    $plesk = plesk_with_a_reseller();
+    pm_ApiRpc::$answers['<reseller><get><filter/><dataset><gen-info/></dataset></get></reseller>'] = '<reseller><get><result><status>error</status><errcode>1006</errcode><errtext>Not licensed</errtext></result></get></reseller>';
+
+    fails(function () use ($plesk) {
+        $plesk->customers();
+    }, 'Not licensed');
+
+    pm_License::$resellers = false;
+
+    try {
+        same([[2, 3], ['guid-gold']], [array_keys($plesk->customers()), array_keys($plesk->plans())]);
+    } finally {
+        pm_License::$resellers = true;
+    }
 }

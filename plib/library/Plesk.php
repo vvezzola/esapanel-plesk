@@ -38,7 +38,7 @@ class Modules_Esapanel_Plesk
     {
         $owners = ['' => ''];
 
-        foreach ($this->clients('reseller', 'gen-info') as $reseller) {
+        foreach ($this->resellers() as $reseller) {
             $owners[$reseller['login']] = $reseller['name'];
         }
 
@@ -74,7 +74,27 @@ class Modules_Esapanel_Plesk
      */
     public function customers(): array
     {
-        return $this->clients('customer', 'gen_info') + $this->clients('reseller', 'gen-info');
+        return $this->clients('customer', 'gen_info') + $this->resellers();
+    }
+
+    /**
+     * The resellers. An edition of Plesk without them may refuse the question: there a refusal means none.
+     *
+     * @return array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    private function resellers(): array
+    {
+        try {
+            return $this->clients('reseller', 'gen-info');
+        } catch (Modules_Esapanel_Exception $exception) {
+            if ((new pm_License())->getProperty('can-manage-resellers')) {
+                throw $exception;
+            }
+
+            return [];
+        }
     }
 
     /**

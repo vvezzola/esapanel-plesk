@@ -54,6 +54,25 @@ class Modules_Esapanel_Connections
     }
 
     /**
+     * A connection that may work: one made before the 0.4.0, with an account of the administrator of the Esapanel, would
+     * make the customers of Plesk its own.
+     *
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    public function ofReseller(string $id): array
+    {
+        $connection = $this->find($id);
+
+        if (($connection['tier'] ?? null) !== 'reseller') {
+            throw new Modules_Esapanel_Exception('This Esapanel was connected with an account of its administrator: disconnect it and connect it again with the account of the reseller of this server.', -1);
+        }
+
+        return $connection;
+    }
+
+    /**
      * The client of a connection.
      *
      * @throws Modules_Esapanel_Exception

@@ -25,7 +25,7 @@ The modules come one at a time:
 
 From then on, every 5 minutes (or with **Synchronize now**):
 
-- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the linked plan. Every customer and every reseller of Plesk becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
+- a subscription of Plesk with a linked plan gets its subscription in the Esapanel, with the linked plan. Every customer and every reseller of Plesk with such a subscription becomes a customer of the reseller of the server, with its own subscriptions; the customers of a reseller of Plesk are customers of their own, apart from it;
 - a customer of Plesk with the email of a customer the reseller of the server already has waits for the choice of the administrator: link it to that customer, or create a new one;
 - suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan no longer linked, is only suspended in the Esapanel, and its data stay until it is deleted there;
 - names and emails changed in Plesk change in the Esapanel.
@@ -34,7 +34,7 @@ New customers cannot sign in to the Esapanel unless the setting **Customers can 
 
 The subscriptions of the administrator of Plesk become own subscriptions of the reseller of the server (Esapanel 1.1 or later).
 
-An Esapanel connected before version 0.4.0, with an account of its administrator, is no longer synchronized: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
+An Esapanel connected before version 0.4.0, with an account of its administrator, no longer works, for the customers and for the secondary DNS: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
 
 ## Secondary DNS (NSP)
 
