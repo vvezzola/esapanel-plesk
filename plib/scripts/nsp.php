@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Every minute: the lists of the domains chosen for the secondary DNS of NSP, sent when they changed.
+ * Every 5 minutes: the lists of the zones that name the secondary DNS of NSP, sent when they changed.
  */
 pm_Context::init('esapanel');
 

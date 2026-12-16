@@ -2,7 +2,7 @@
 
 /**
  * The scheduled work, one run at a time: the synchronization of the customers and subscriptions (every 5 minutes, and
- * the button Synchronize now) and the lists of NSP (every minute).
+ * the button Synchronize now) and the lists of NSP (every 5 minutes).
  */
 class Modules_Esapanel_Runner
 {

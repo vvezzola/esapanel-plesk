@@ -2,7 +2,8 @@
 
 /**
  * An Esapanel with two subscriptions linked to Plesk: 100 with NSP (Plesk subscription 1), 101 with CSP only (Plesk
- * subscription 2); Plesk with two domains in the first and one in the second.
+ * subscription 2); the secondary is ns2.example.net. Plesk with two domains in the first, one naming the secondary, and
+ * one in the second, naming the secondary too.
  *
  * @return array{store: Modules_Esapanel_Store, esapanel: FakeEsapanel, plesk: FakePlesk, nsp: Modules_Esapanel_Nsp, id: string}
  */
@@ -21,9 +22,9 @@ function nsp_setup(): array
     $esapanel->subscriptions[101] = ['id' => 101, 'status' => 'active', 'external_ref' => 'b', 'label' => 'csp.example', 'customer_id' => 5, 'service_plan' => ['id' => 3]];
     $plesk = new FakePlesk();
     $plesk->acl = ['192.0.2.1'];
-    $plesk->add('rossi.example', 1);
+    $plesk->add('rossi.example', 1, ['ns1.example.com', 'ns2.example.net']);
     $plesk->add('shop.rossi.example', 1);
-    $plesk->add('csp.example', 2);
+    $plesk->add('csp.example', 2, ['ns1.example.com', 'ns2.example.net']);
 
     return ['store' => $store, 'esapanel' => $esapanel, 'plesk' => $plesk, 'nsp' => new Modules_Esapanel_Nsp($store, $connections), 'id' => $id];
 }
@@ -42,86 +43,109 @@ function zone_puts(array $s): array
 function test_nsp_does_nothing_until_it_is_activated(): void
 {
     $s = nsp_setup();
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
 
     same(null, $s['nsp']->run($s['id'], $s['plesk']));
-    same([], $s['esapanel']->calls === [] ? [] : zone_puts($s));
+    same([], zone_puts($s));
     same(['192.0.2.1'], $s['plesk']->acl);
 }
 
-function test_activating_allows_the_transfer_and_puts_no_domain_on_the_secondary(): void
+function test_activating_allows_the_transfer_and_sends_the_zones_that_name_the_secondary(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->run($s['id'], $s['plesk']);
-
-    same([], zone_puts($s));
-    same(['192.0.2.1', '198.51.100.53'], $s['plesk']->acl);
-    same(['198.51.100.53'], $s['nsp']->state($s['id'])['acl_added']);
-    same('ns2.example.net', $s['nsp']->state($s['id'])['secondary']['name_server']);
-}
-
-function test_the_chosen_domains_of_the_subscriptions_with_nsp_are_sent(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['shop.rossi.example', 'rossi.example', 'csp.example'], false);
     $report = $s['nsp']->run($s['id'], $s['plesk']);
+    $state = $s['nsp']->state($s['id']);
 
     same(1, $report['sent']);
-    same(['zones' => ['rossi.example', 'shop.rossi.example'], 'addresses' => ['203.0.113.10']], $s['esapanel']->zones[100]);
+    same(['zones' => ['rossi.example'], 'addresses' => ['203.0.113.10']], $s['esapanel']->zones[100]);
     same(false, isset($s['esapanel']->zones[101]), 'a subscription without NSP gets nothing');
+    same(['192.0.2.1', '198.51.100.53'], $s['plesk']->acl);
+    same(['198.51.100.53'], $state['acl_added']);
+    same(['rossi.example' => ['subscription' => 100, 'label' => 'rossi.example']], $state['listed']);
+    same(['csp.example'], $state['without_plan'], 'named, but the plan has no NSP');
+    same(['shop.rossi.example'], $state['without_ns']);
+}
+
+function test_a_zone_goes_on_the_secondary_when_its_ns_record_is_added(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']->ns['shop.rossi.example'][] = 'ns2.example.net';
+    $s['nsp']->run($s['id'], $s['plesk'], 1300);
+
+    same(['rossi.example', 'shop.rossi.example'], $s['esapanel']->zones[100]['zones']);
+    same([], $s['nsp']->state($s['id'])['without_ns']);
 }
 
 function test_the_same_list_is_sent_again_only_after_a_day(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
     $s['nsp']->run($s['id'], $s['plesk'], 1000);
 
-    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1300)['sent']);
     same(1, $s['nsp']->run($s['id'], $s['plesk'], 1000 + Modules_Esapanel_Nsp::RESEND_AFTER)['sent']);
 }
 
-function test_a_domain_no_longer_chosen_or_deleted_in_plesk_leaves_the_list(): void
+function test_a_changed_address_sends_the_list_again(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example', 'shop.rossi.example'], false);
     $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']->domains['rossi.example']['address'] = '203.0.113.20';
 
-    unset($s['plesk']->domains['shop.rossi.example']);
-    $s['nsp']->run($s['id'], $s['plesk'], 1060);
-    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
-
-    $s['nsp']->choose($s['id'], [], false);
-    $s['nsp']->run($s['id'], $s['plesk'], 1120);
-    same([], $s['esapanel']->zones[100]['zones'], 'the empty list switches the zones off');
+    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1300)['sent']);
+    same(['203.0.113.20'], $s['esapanel']->zones[100]['addresses']);
 }
 
-function test_new_domains_are_chosen_by_themselves_only_when_asked(): void
+function test_a_zone_whose_ns_record_went_away_leaves_after_a_day(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
     $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['plesk']->add('new.rossi.example', 1);
-    $s['nsp']->run($s['id'], $s['plesk'], 1060);
+    $s['plesk']->ns['rossi.example'] = ['ns1.example.com'];
 
-    same([], zone_puts($s), 'off: the new domain waits for the administrator');
+    $s['nsp']->run($s['id'], $s['plesk'], 2000);
+    same(1, count(zone_puts($s)), 'still on the secondary');
+    same(['rossi.example' => 2000], $s['nsp']->state($s['id'])['leaving']);
 
-    $s['nsp']->choose($s['id'], [], true);
-    $s['plesk']->add('newer.rossi.example', 1);
-    $s['nsp']->run($s['id'], $s['plesk'], 1120);
+    $s['nsp']->run($s['id'], $s['plesk'], 2000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+    same([], $s['esapanel']->zones[100]['zones']);
+    same([], $s['nsp']->state($s['id'])['leaving']);
+    same(['rossi.example', 'shop.rossi.example'], $s['nsp']->state($s['id'])['without_ns']);
+}
 
-    same(['newer.rossi.example'], $s['esapanel']->zones[100]['zones'], 'on: only the domains that appear afterwards');
+function test_a_zone_whose_ns_record_comes_back_within_the_day_stays(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']->ns['rossi.example'] = ['ns1.example.com'];
+    $s['nsp']->run($s['id'], $s['plesk'], 2000);
+    $s['plesk']->ns['rossi.example'] = ['ns1.example.com', 'ns2.example.net'];
+    $s['nsp']->run($s['id'], $s['plesk'], 3000);
+    $s['nsp']->run($s['id'], $s['plesk'], 2000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+
+    same(['rossi.example'], $s['esapanel']->zones[100]['zones'], 'still on the secondary after the day');
+    same([], $s['nsp']->state($s['id'])['leaving']);
+}
+
+function test_a_domain_deleted_in_plesk_leaves_at_once(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    unset($s['plesk']->domains['rossi.example']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1300);
+
+    same([], $s['esapanel']->zones[100]['zones']);
 }
 
 function test_when_plesk_cannot_be_read_nothing_is_sent(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
     $s['plesk']->broken = true;
 
     fails(function () use ($s) {
@@ -133,50 +157,76 @@ function test_when_plesk_cannot_be_read_nothing_is_sent(): void
 function test_the_zones_refused_by_the_esapanel_are_kept_for_the_page(): void
 {
     $s = nsp_setup();
-    $s['esapanel']->taken = ['shop.rossi.example'];
+    $s['esapanel']->taken = ['rossi.example'];
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example', 'shop.rossi.example'], false);
     $s['nsp']->run($s['id'], $s['plesk']);
 
-    same([['zone' => 'shop.rossi.example', 'reason' => 'another primary has it']], $s['nsp']->state($s['id'])['results'][100]['refused']);
+    same(['rossi.example' => 'another primary has it'], Modules_Esapanel_Nsp::refused($s['nsp']->state($s['id'])));
 }
 
 function test_a_list_with_refused_zones_is_sent_again_after_15_minutes(): void
 {
     $s = nsp_setup();
-    $s['esapanel']->taken = ['shop.rossi.example'];
+    $s['esapanel']->taken = ['rossi.example'];
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example', 'shop.rossi.example'], false);
     $s['nsp']->run($s['id'], $s['plesk'], 1000);
     $s['esapanel']->taken = [];
 
-    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+    same(0, $s['nsp']->run($s['id'], $s['plesk'], 1300)['sent']);
     same(1, $s['nsp']->run($s['id'], $s['plesk'], 1000 + Modules_Esapanel_Nsp::RETRY_REFUSED)['sent']);
-    same([], $s['nsp']->state($s['id'])['results'][100]['refused']);
+    same([], Modules_Esapanel_Nsp::refused($s['nsp']->state($s['id'])));
     same(0, $s['nsp']->run($s['id'], $s['plesk'], 1000 + 2 * Modules_Esapanel_Nsp::RETRY_REFUSED)['sent'], 'accepted: once a day again');
 }
 
-function test_a_changed_address_sends_the_list_again(): void
+function test_a_subscription_that_loses_nsp_gets_an_empty_list_once(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
     $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['plesk']->domains['rossi.example']['address'] = '203.0.113.20';
+    $s['store']->set('plans.' . $s['id'], [6 => ['csp.syslog'], 3 => ['csp.syslog']]);
 
-    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
-    same(['203.0.113.20'], $s['esapanel']->zones[100]['addresses']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1300);
+    same([], $s['esapanel']->zones[100]['zones'], 'at once, without waiting a day');
+    same(['csp.example', 'rossi.example'], $s['nsp']->state($s['id'])['without_plan']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1600 + Modules_Esapanel_Nsp::RESEND_AFTER);
+    same(2, count(zone_puts($s)), 'not again');
 }
 
-function test_saving_the_choice_sends_the_lists_again_even_unchanged(): void
+function test_switching_off_with_withdraw_empties_the_lists_and_removes_only_the_addresses_added(): void
 {
     $s = nsp_setup();
     $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
-    $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
+    $s['nsp']->run($s['id'], $s['plesk']);
+    $s['nsp']->deactivate($s['id'], true, $s['plesk']);
 
-    same(1, $s['nsp']->run($s['id'], $s['plesk'], 1060)['sent']);
+    same([], $s['esapanel']->zones[100]['zones']);
+    same(['192.0.2.1'], $s['plesk']->acl);
+    same(false, $s['nsp']->state($s['id'])['active']);
+    same([], $s['nsp']->state($s['id'])['listed']);
+}
+
+function test_switching_off_and_leaving_the_zones_sends_nothing(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk']);
+    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
+
+    same(1, count(zone_puts($s)));
+    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
+    same(['192.0.2.1'], $s['plesk']->acl);
+}
+
+function test_activating_again_sends_the_zones_that_name_the_secondary(): void
+{
+    $s = nsp_setup();
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1000);
+    $s['nsp']->deactivate($s['id'], true, $s['plesk']);
+    $s['nsp']->activate($s['id']);
+    $s['nsp']->run($s['id'], $s['plesk'], 1300);
+
+    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
 }
 
 function test_the_plans_read_from_the_esapanel_tell_which_subscriptions_have_nsp(): void
@@ -190,74 +240,4 @@ function test_the_plans_read_from_the_esapanel_tell_which_subscriptions_have_nsp
     Modules_Esapanel_Runner::rememberPlans($s['store'], $s['id'], $client->call('GET', 'plans'));
 
     same([1 => ['id' => 100, 'label' => 'rossi.example']], $s['nsp']->subscriptions($s['id']));
-}
-
-function test_a_subscription_that_loses_nsp_gets_an_empty_list_once(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
-    $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['store']->set('plans.' . $s['id'], [6 => ['csp.syslog'], 3 => ['csp.syslog']]);
-
-    $s['nsp']->run($s['id'], $s['plesk'], 1060);
-    same([], $s['esapanel']->zones[100]['zones']);
-    $s['nsp']->run($s['id'], $s['plesk'], 1120 + Modules_Esapanel_Nsp::RESEND_AFTER);
-    same(2, count(zone_puts($s)), 'not again');
-}
-
-function test_switching_off_with_withdraw_empties_the_lists_and_removes_only_the_addresses_added(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
-    $s['nsp']->run($s['id'], $s['plesk']);
-    $s['nsp']->deactivate($s['id'], true, $s['plesk']);
-
-    same([], $s['esapanel']->zones[100]['zones']);
-    same(['192.0.2.1'], $s['plesk']->acl);
-    same(false, $s['nsp']->state($s['id'])['active']);
-}
-
-function test_switching_off_and_leaving_the_zones_sends_nothing(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example'], false);
-    $s['nsp']->run($s['id'], $s['plesk']);
-    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
-
-    same(1, count(zone_puts($s)));
-    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
-    same(['192.0.2.1'], $s['plesk']->acl);
-}
-
-function test_activating_again_after_a_pause_puts_back_the_domains_chosen_before(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], ['rossi.example', 'gone.example'], false);
-    $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['nsp']->deactivate($s['id'], true, $s['plesk']);
-
-    same(['rossi.example'], $s['nsp']->chosenBefore($s['id'], $s['plesk']->domains()), 'only those still in Plesk, for the page');
-
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->run($s['id'], $s['plesk'], 1060);
-    same(['rossi.example'], $s['esapanel']->zones[100]['zones']);
-}
-
-function test_with_auto_add_the_domains_created_during_a_pause_go_on_the_secondary_when_activated_again(): void
-{
-    $s = nsp_setup();
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->choose($s['id'], [], true);
-    $s['nsp']->run($s['id'], $s['plesk'], 1000);
-    $s['nsp']->deactivate($s['id'], false, $s['plesk']);
-    $s['plesk']->add('paused.rossi.example', 1);
-
-    $s['nsp']->activate($s['id']);
-    $s['nsp']->run($s['id'], $s['plesk'], 1060);
-
-    same(['paused.rossi.example'], $s['esapanel']->zones[100]['zones'], 'the domains there before the pause stay unchosen');
 }

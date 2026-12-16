@@ -58,6 +58,9 @@ class IndexController extends pm_Controller_Action
         }
 
         $this->view->rows = $rows;
+        $this->view->offersNsp = array_filter($rows, function (array $row) {
+            return in_array('nsp', $row['connection']['modules'], true);
+        }) !== [];
         $this->view->settingsForm = $form;
         $this->view->version = pm_Context::getModuleInfo()->version;
     }
@@ -243,7 +246,37 @@ class IndexController extends pm_Controller_Action
     }
 
     /**
-     * NSP: activate it, choose the domains for the secondary, see their state.
+     * The secondaries of the Esapanel connected: one row for each Esapanel that offers NSP, with the number of its zones.
+     */
+    public function secondariesAction(): void
+    {
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+        $rows = [];
+
+        foreach ($this->connections->all() as $id => $connection) {
+            if (! in_array('nsp', $connection['modules'], true)) {
+                continue;
+            }
+
+            $state = $nsp->state($id);
+            $rows[] = [
+                'connection' => $connection,
+                'active' => $state['active'],
+                'name_server' => (string) ($state['secondary']['name_server'] ?? ''),
+                'zones' => count($state['listed']),
+                'leaving' => count($state['leaving']),
+                'refused' => count(Modules_Esapanel_Nsp::refused($state)),
+                'without_plan' => count($state['without_plan']),
+                'report' => $state['report'],
+            ];
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspSecondariesTitle');
+        $this->view->rows = $rows;
+    }
+
+    /**
+     * NSP of one Esapanel: activate it, see its zones and their state.
      */
     public function nspAction(): void
     {
@@ -269,23 +302,17 @@ class IndexController extends pm_Controller_Action
         $this->view->state = $state;
 
         if (! $state['active']) {
-            // Activated again after a pause: the page says which choices come back before they do.
-            try {
-                $chosenBefore = $state['chosen'] === [] ? [] : $nsp->chosenBefore($id, (new Modules_Esapanel_Plesk())->domains());
-            } catch (Modules_Esapanel_Exception $exception) {
-                $chosenBefore = array_keys($state['chosen']);
-            }
-
-            $this->view->chosenBefore = $chosenBefore;
             $form = new pm_Form_Simple();
-            $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getBaseUrl()]);
+            $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getActionUrl('index', 'secondaries')]);
 
             if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
                 try {
                     Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
                         $nsp->activate($id);
                     });
-                    $this->_status->addMessage('info', $this->lmsg($chosenBefore === [] ? 'nspActivated' : 'nspReactivated'));
+                    // The first reading at once: the page shows the zones found.
+                    Modules_Esapanel_Runner::runNsp(true);
+                    $this->_status->addMessage('info', $this->lmsg('nspActivated'));
                     $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
                 } catch (Modules_Esapanel_Exception $exception) {
                     $this->_status->addMessage('error', $exception->getMessage());
@@ -297,90 +324,35 @@ class IndexController extends pm_Controller_Action
             return;
         }
 
-        $plesk = new Modules_Esapanel_Plesk();
-        $subscriptions = $nsp->subscriptions($id);
-
-        try {
-            $domains = $nsp->eligible($id, $plesk->domains());
-        } catch (Modules_Esapanel_Exception $exception) {
-            $this->_status->addMessage('error', $exception->getMessage());
-            $domains = [];
-        }
-
-        $options = [];
-
-        foreach ($domains as $name => $domain) {
-            $options[$name] = $name . ' · ' . $subscriptions[$domain['webspace_id']]['label'];
-        }
-
-        $form = new pm_Form_Simple();
-        $form->addElement('multiCheckbox', 'domains', [
-            'label' => $this->lmsg('nspDomains'),
-            'multiOptions' => $options,
-            'value' => array_values(array_intersect(array_keys($options), array_keys($state['chosen']))),
-        ]);
-        $form->addElement('checkbox', 'auto_add', ['label' => $this->lmsg('nspAutoAdd'), 'description' => $this->lmsg('nspAutoAddHint'), 'value' => $state['auto_add']]);
-        $form->addControlButtons(['sendTitle' => $this->lmsg('save'), 'cancelLink' => pm_Context::getBaseUrl()]);
-
-        if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
-            // The choices of domains not shown now (another subscription, a zone switched off) stay as they were.
-            try {
-                Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id, $options, $form) {
-                    // Read again under the lock: a run may have chosen new domains by themselves meanwhile.
-                    $kept = array_diff(array_keys($nsp->state($id)['chosen']), array_keys($options));
-                    $nsp->choose($id, array_merge($kept, array_values((array) $form->getValue('domains'))), (bool) $form->getValue('auto_add'));
-                });
-                Modules_Esapanel_Runner::runNsp(true);
-                $this->_status->addMessage('info', $this->lmsg('nspSaved'));
-                $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
-            } catch (Modules_Esapanel_Exception $exception) {
-                $this->_status->addMessage('error', $exception->getMessage());
-            }
-        }
-
-        // The state of each zone on the secondary, and the zones without the name server of the secondary.
+        // The state of each zone on the secondary, as the Esapanel gives it.
         $zones = [];
 
         try {
             $client = $this->connections->client($id);
         } catch (Modules_Esapanel_Exception $exception) {
-            // Without the key the states are not read; the choice of the domains stays possible.
             $this->_status->addMessage('warning', $exception->getMessage());
             $client = null;
         }
 
-        foreach ($client === null ? [] : $subscriptions as $subscription) {
+        $subscriptions = [];
+
+        foreach ($state['listed'] as $listed) {
+            $subscriptions[$listed['subscription']] = $listed['label'];
+        }
+
+        foreach ($client === null ? [] : $subscriptions as $subscriptionId => $label) {
             try {
-                foreach ((array) ($client->call('GET', 'subscriptions/' . $subscription['id'] . '/nsp/secondary/zones')['zones'] ?? []) as $zone) {
+                foreach ((array) ($client->call('GET', 'subscriptions/' . $subscriptionId . '/nsp/secondary/zones')['zones'] ?? []) as $zone) {
                     $zones[(string) $zone['zone']] = $zone;
                 }
             } catch (Modules_Esapanel_Exception $exception) {
-                $this->_status->addMessage('warning', $subscription['label'] . ': ' . $exception->getMessage());
+                $this->_status->addMessage('warning', $label . ': ' . $exception->getMessage());
             }
         }
 
-        $chosen = array_intersect_key($domains, $state['chosen']);
-        $nameServer = $state['secondary']['name_server'] ?? '';
-        $withoutNs = [];
-
-        if ($nameServer !== '' && $chosen !== []) {
-            try {
-                foreach ($plesk->nameServers($chosen) as $name => $servers) {
-                    if (! in_array(strtolower($nameServer), $servers, true)) {
-                        $withoutNs[] = $name;
-                    }
-                }
-            } catch (Modules_Esapanel_Exception $exception) {
-                $this->_status->addMessage('warning', $exception->getMessage());
-            }
-        }
-
-        $this->view->form = $form;
-        $this->view->chosen = $chosen;
         $this->view->zones = $zones;
-        $this->view->nameServer = $nameServer;
-        $this->view->withoutNs = $withoutNs;
-        $this->view->hasSubscriptions = $subscriptions !== [];
+        $this->view->refused = Modules_Esapanel_Nsp::refused($state);
+        $this->view->hasSubscriptions = $nsp->subscriptions($id) !== [];
     }
 
     /**
@@ -404,7 +376,7 @@ class IndexController extends pm_Controller_Action
                     $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
                 });
                 $this->_status->addMessage('info', $this->lmsg('nspDeactivated'));
-                $this->_helper->redirector('index');
+                $this->_helper->redirector('secondaries');
             } catch (Modules_Esapanel_Exception $exception) {
                 $this->_status->addMessage('error', $exception->getMessage());
             }

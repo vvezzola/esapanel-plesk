@@ -14,6 +14,9 @@ $url = function (string $action, array $params = []): string {
     <?php if ($this->rows !== []): ?>
         <a class="btn" href="<?php echo $url('sync'); ?>"><?php echo $this->escape($this->lmsg('syncNow')); ?></a>
     <?php endif; ?>
+    <?php if ($this->offersNsp): ?>
+        <a class="btn" href="<?php echo $url('secondaries'); ?>"><?php echo $this->escape($this->lmsg('nspSecondariesTitle')); ?></a>
+    <?php endif; ?>
 </p>
 
 <?php if ($this->rows === []): ?>
