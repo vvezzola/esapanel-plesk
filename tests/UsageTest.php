@@ -103,7 +103,7 @@ function test_the_subscriptions_refused_for_the_same_reason_are_one_line(): void
 
     $report = $s['sync']->run($s['id'], $s['plesk']);
     same(1, count($report['errors']));
-    same(0, strpos($report['errors'][0], '5 subscriptions (rossi.example, site3.example, site4.example, …): not created. '));
+    same(0, strpos($report['errors'][0], 'rossi.example, site3.example, site4.example and 2 more: not created. '));
     same(true, strpos($report['errors'][0], 'allow overselling') !== false);
 }
 
@@ -219,4 +219,18 @@ function test_when_plesk_does_not_give_its_zones_only_nsp_stands_still(): void
 
     same([[6, 'active'], [9, 'active'], [9, 'active']], plans_and_states($s), 'only the other module is made');
     same(['NSP: Plesk refused a request of its API: records'], $report['errors']);
+}
+
+function test_nsp_switched_on_again_gives_the_whole_day_again(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']['name_servers'] = [];
+    $s['sync']->run($s['id'], $s['plesk'], 2000);
+    $s['store']->set('nsp.' . $s['id'], ['active' => false]);
+    $s['sync']->run($s['id'], $s['plesk'], 3000);
+    $s['store']->set('nsp.' . $s['id'], ['active' => true]);
+    $s['sync']->run($s['id'], $s['plesk'], 5000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+
+    same(['active'], states($s));
 }

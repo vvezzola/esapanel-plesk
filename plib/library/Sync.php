@@ -309,9 +309,8 @@ class Modules_Esapanel_Sync
                 $since = $this->map['unused'][$module][$pleskId] ?? $this->now;
                 $this->map['unused'][$module][$pleskId] = $since;
 
-                if ($this->now - $since < Modules_Esapanel_Nsp::LEAVE_AFTER) {
-                    return true;
-                }
+                // Past the day the time stays until the suspension succeeds (retire), so that an error does not start it again.
+                return $this->now - $since < Modules_Esapanel_Nsp::LEAVE_AFTER;
             }
         }
 
@@ -333,6 +332,9 @@ class Modules_Esapanel_Sync
     private function namesSecondary(?array $nameServers, ?string $error): ?array
     {
         if ($this->mode('nsp') !== 'on') {
+            // Switched on again, every subscription has its whole day.
+            unset($this->map['unused']['nsp']);
+
             return null;
         }
 
@@ -429,19 +431,15 @@ class Modules_Esapanel_Sync
     }
 
     /**
-     * One line for the subscriptions refused for the same reason.
+     * One line for the subscriptions, or customers, refused for the same reason.
      *
      * @param  list<string>  $names
      */
     private static function refusal(string $message, array $names): string
     {
-        if (count($names) === 1) {
-            return $names[0] . ': ' . $message;
-        }
+        $more = count($names) - 3;
 
-        $shown = implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? ', …' : '');
-
-        return count($names) . ' subscriptions (' . $shown . '): ' . $message;
+        return implode(', ', array_slice($names, 0, 3)) . ($more > 0 ? ' and ' . $more . ' more' : '') . ': ' . $message;
     }
 
     /**
@@ -669,6 +667,10 @@ class Modules_Esapanel_Sync
         $pleskId = $subscription['id'];
         $mapped = $this->map['subscriptions'][$pleskId][$module];
 
+        if (($this->states[$mapped['id']] ?? '') === self::UNKNOWN) {
+            return;
+        }
+
         if ($mapped['plan'] !== $planId) {
             $this->client->call('PUT', 'subscriptions/' . $mapped['id'] . '/plan', ['service_plan_id' => $planId, 'overuse_accepted' => true]);
             $this->map['subscriptions'][$pleskId][$module]['plan'] = $planId;
@@ -740,6 +742,7 @@ class Modules_Esapanel_Sync
 
         $this->suspend($pleskId, $module);
         $this->map['subscriptions'][$pleskId][$module]['gone'] = true;
+        unset($this->map['unused'][$module][$pleskId]);
     }
 
     /**

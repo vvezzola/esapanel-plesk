@@ -45,7 +45,7 @@ The subscriptions of the administrator of Plesk become own subscriptions of the 
 
 An Esapanel connected before version 0.4.0, with an account of its administrator, no longer works, for the customers and for the secondary DNS: delete there the customers and subscriptions the extension created, disconnect it and connect it again with the account of the reseller. Otherwise the old ones stay active beside the new ones.
 
-The plans linked before version 0.5.0 are kept, each under the modules it has, with the subscriptions already created. While the module is active, those that do not use it, for NSP without a zone with the NS record of the secondary, are suspended a day after the update.
+The plans linked before version 0.5.0 are kept, each under the modules it has, with the subscriptions already created. While the module is active, those that do not use it, for NSP without a zone with the NS record of the secondary, are suspended a day after the first synchronization that knows the name of the secondary.
 
 ## Secondary DNS (NSP)
 
