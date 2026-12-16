@@ -135,7 +135,9 @@ class IndexController extends pm_Controller_Action
             Modules_Esapanel_Runner::rememberPlans($this->store, $id, $esapanelPlans);
             $plesk = new Modules_Esapanel_Plesk();
             $pleskPlans = $plesk->plans();
-            $counts = array_count_values(array_filter(array_column($plesk->subscriptions(), 'plan_guid')));
+            $subscriptions = $plesk->subscriptions();
+            $counts = array_count_values(array_filter(array_column($subscriptions, 'plan_guid')));
+            $using = $module === 'nsp' ? $this->namingSecondary($id, $plesk, $subscriptions) : null;
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
             $this->leave('index');
@@ -156,7 +158,9 @@ class IndexController extends pm_Controller_Action
         foreach ($pleskPlans as $guid => $plan) {
             $form->addElement('select', 'plan_' . md5($guid), [
                 'label' => $plan['owner'] === '' ? $plan['name'] : $this->lmsg('resellerPlan', ['plan' => $plan['name'], 'reseller' => $plan['owner']]),
-                'description' => $this->lmsg('planSubscriptions', ['count' => $counts[$guid] ?? 0]),
+                'description' => $using === null
+                    ? $this->lmsg('planSubscriptions', ['count' => $counts[$guid] ?? 0])
+                    : $this->lmsg('planSubscriptionsNsp', ['count' => $counts[$guid] ?? 0, 'using' => $using[$guid] ?? 0]),
                 'multiOptions' => $options,
                 'value' => isset($links[$module][$guid]) ? (string) $links[$module][$guid] : '',
             ]);
@@ -182,6 +186,7 @@ class IndexController extends pm_Controller_Action
 
         $this->view->pageTitle = $this->lmsg('plansTitle', ['module' => $this->moduleName($module)]);
         $this->view->form = $form;
+        $this->view->intro = $this->lmsg($module === 'nsp' ? 'plansIntroNsp' : 'plansIntro');
         $this->view->hasPlans = $pleskPlans !== [];
         $this->view->offersPlans = count($options) > 1;
     }
@@ -238,6 +243,7 @@ class IndexController extends pm_Controller_Action
 
         if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
             $results = Modules_Esapanel_Runner::runAll();
+            Modules_Esapanel_Runner::runNsp(true);
             $this->_status->addMessage($results === null ? 'warning' : 'info', $this->lmsg($results === null ? 'syncBusy' : 'syncDone'));
             $this->leave('index');
         }
@@ -482,6 +488,38 @@ class IndexController extends pm_Controller_Action
         });
 
         return $rows;
+    }
+
+    /**
+     * How many subscriptions of each service plan of Plesk have a zone that names the secondary; null when the Esapanel
+     * does not tell its name.
+     *
+     * @param  array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>  $subscriptions
+     * @return array<string, int>|null
+     *
+     * @throws Modules_Esapanel_Exception when Plesk cannot be read
+     */
+    private function namingSecondary(string $id, Modules_Esapanel_Plesk $plesk, array $subscriptions): ?array
+    {
+        try {
+            $name = (new Modules_Esapanel_Nsp($this->store, $this->connections))->secondary($id)['name_server'];
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('warning', $exception->getMessage());
+
+            return null;
+        }
+
+        $using = [];
+
+        foreach ($plesk->nameServersBySubscription() as $pleskId => $named) {
+            $guid = $subscriptions[$pleskId]['plan_guid'] ?? '';
+
+            if ($guid !== '' && in_array($name, $named, true)) {
+                $using[$guid] = ($using[$guid] ?? 0) + 1;
+            }
+        }
+
+        return $using;
     }
 
     private function moduleName(string $code): string

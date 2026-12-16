@@ -1,0 +1,121 @@
+<?php
+
+/**
+ * A subscription of the Esapanel is made only for what uses the module: for NSP, a zone that names the secondary.
+ *
+ * @param  array<string, mixed>  $s
+ * @return list<string> the state of each subscription of the Esapanel
+ */
+function states(array $s): array
+{
+    return array_values(array_column($s['esapanel']->subscriptions, 'status'));
+}
+
+function test_without_the_secondary_among_the_ns_records_nothing_is_made(): void
+{
+    $s = sync_setup();
+    $s['plesk']['name_servers'] = [1 => ['ns1.example.com']];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same([0, 0, []], [$report['customers_created'], $report['subscriptions_created'], $report['errors']]);
+    same([], posts($s['esapanel']), 'neither the customer');
+
+    $s['plesk']['name_servers'] = [1 => ['ns1.example.com', 'ns2.example.net']];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+    same([1, 1], [$report['customers_created'], $report['subscriptions_created']]);
+}
+
+function test_without_the_record_any_more_the_subscription_is_suspended_after_a_day_and_comes_back_with_it(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $subscriptionId = array_keys($s['esapanel']->subscriptions)[0];
+    $s['store']->set('nsp.' . $s['id'], ['active' => true, 'sent' => [$subscriptionId => ['hash' => 'x', 'at' => 1000, 'zones' => 1]]]);
+    $named = $s['plesk']['name_servers'];
+    $s['plesk']['name_servers'] = [];
+
+    $s['sync']->run($s['id'], $s['plesk'], 2000);
+    $s['sync']->run($s['id'], $s['plesk'], 1999 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+    same(['active'], states($s), 'still within the day');
+
+    $s['sync']->run($s['id'], $s['plesk'], 2000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+    same(['suspended'], states($s));
+    same([], $s['esapanel']->zones[$subscriptionId]['zones'], 'its zones left before the suspension');
+
+    $s['plesk']['name_servers'] = $named;
+    $report = $s['sync']->run($s['id'], $s['plesk'], 3000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+    same([0, 1], [$report['subscriptions_created'], $report['reactivated']]);
+    same(['active'], states($s));
+}
+
+function test_a_record_back_within_the_day_starts_the_day_again(): void
+{
+    $s = sync_setup();
+    $named = $s['plesk']['name_servers'];
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+
+    foreach ([[2000, []], [3000, $named], [4000, []], [2000 + Modules_Esapanel_Nsp::LEAVE_AFTER, []]] as [$now, $nameServers]) {
+        $s['plesk']['name_servers'] = $nameServers;
+        $s['sync']->run($s['id'], $s['plesk'], $now);
+    }
+
+    same(['active'], states($s));
+}
+
+function test_when_the_name_of_the_secondary_is_not_known_nothing_is_made_nor_suspended(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $s['esapanel']->old = true;
+    $s['plesk']['subscriptions'][3] = ['id' => 3, 'name' => 'new.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'];
+    $later = 1000 + 3 * Modules_Esapanel_Nsp::LEAVE_AFTER;
+    $s['sync']->run($s['id'], $s['plesk'], $later);
+    $report = $s['sync']->run($s['id'], $s['plesk'], 2 * $later);
+
+    same(['active'], states($s));
+    same(['NSP: This Esapanel does not tell the name of its secondary DNS: update it.'], $report['errors']);
+}
+
+function test_what_is_deleted_in_the_esapanel_is_made_again_only_when_it_is_used(): void
+{
+    $s = sync_setup();
+    $s['sync']->run($s['id'], $s['plesk']);
+    $s['esapanel']->subscriptions = [];
+    $named = $s['plesk']['name_servers'];
+    $s['plesk']['name_servers'] = [];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+    same([0, 0, []], [$report['subscriptions_created'], $report['suspended'], $report['errors']]);
+
+    $s['esapanel']->customers = [];
+    $s['plesk']['name_servers'] = $named;
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+    same([1, 1, []], [$report['customers_created'], $report['subscriptions_created'], $report['errors']]);
+}
+
+function test_the_subscriptions_refused_for_the_same_reason_are_one_line(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->subscriptionRefusal = 'Zones: the plan of the reseller allows 1000.';
+
+    foreach ([3, 4, 5, 6] as $id) {
+        $s['plesk']['subscriptions'][$id] = ['id' => $id, 'name' => 'site' . $id . '.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'];
+    }
+
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+    same(1, count($report['errors']));
+    same(0, strpos($report['errors'][0], '5 subscriptions (rossi.example, site3.example, site4.example, …): not created. '));
+    same(true, strpos($report['errors'][0], 'allow overselling') !== false);
+}
+
+function test_a_plan_shared_with_another_module_stays_one_subscription_when_nsp_is_no_longer_used(): void
+{
+    $s = modules_setup();
+    $s['store']->set('links.' . $s['id'], ['nsp' => ['gold' => 20], 'wfp' => ['gold' => 20]]);
+    $s['sync']->run($s['id'], $s['plesk'], 1000);
+    $s['plesk']['name_servers'] = [];
+    $s['sync']->run($s['id'], $s['plesk'], 2000);
+    $s['sync']->run($s['id'], $s['plesk'], 2000 + Modules_Esapanel_Nsp::LEAVE_AFTER);
+
+    same([[20, 'active']], plans_and_states($s), 'the other module still uses it');
+    same([], (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->subscriptions($s['id']));
+}

@@ -295,6 +295,26 @@ class Modules_Esapanel_Plesk
     }
 
     /**
+     * The name servers named by the zones of each subscription: those of all its domains served by Plesk.
+     *
+     * @return array<int, list<string>> by id of the subscription
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    public function nameServersBySubscription(): array
+    {
+        $domains = $this->domains();
+        $named = [];
+
+        foreach ($this->nameServers($domains) as $name => $servers) {
+            $id = $domains[$name]['webspace_id'];
+            $named[$id] = array_values(array_unique(array_merge($named[$id] ?? [], $servers)));
+        }
+
+        return $named;
+    }
+
+    /**
      * The addresses allowed to transfer the zones of Plesk.
      *
      * @return list<string>

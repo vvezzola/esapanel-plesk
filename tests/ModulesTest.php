@@ -95,7 +95,7 @@ function test_the_links_and_subscriptions_of_before_the_modules_are_kept(): void
     }
 
     same([60], array_keys($s['esapanel']->subscriptions));
-    same([1 => ['id' => 60, 'label' => 'rossi.example']], (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->subscriptions($s['id']));
+    same([1 => ['id' => 60, 'label' => 'rossi.example', 'suspended' => false]], (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->subscriptions($s['id']));
 
     // The correspondence lost: the subscription without the module in its reference is found again.
     $s['store']->set('map.' . $s['id'], ['customers' => [2 => 50], 'customer_info' => [2 => ['name' => 'Rossi Srl', 'email' => 'rossi@example.org']]]);

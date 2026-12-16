@@ -82,11 +82,11 @@ class Modules_Esapanel_Modules
     /**
      * The correspondence kept for a connection.
      *
-     * @return array{customers: array<int, int>, customer_info: array<int, array{name: string, email: string}>, subscriptions: array<int, array<string, array{id: int, plan: int, label: string, suspended_by_us: bool, gone: bool, modules: list<string>}>>, pending: array<int, array<string, mixed>>, decisions: array<int, int|string>}
+     * @return array{customers: array<int, int>, customer_info: array<int, array{name: string, email: string}>, subscriptions: array<int, array<string, array{id: int, plan: int, label: string, suspended_by_us: bool, gone: bool, modules: list<string>}>>, pending: array<int, array<string, mixed>>, decisions: array<int, int|string>, unused: array<string, array<int, int>>} unused: by module, when each subscription of Plesk was first seen without using it
      */
     public function map(string $id): array
     {
-        $map = (array) $this->store->get('map.' . $id, []) + ['customers' => [], 'customer_info' => [], 'subscriptions' => [], 'pending' => [], 'decisions' => []];
+        $map = (array) $this->store->get('map.' . $id, []) + ['customers' => [], 'customer_info' => [], 'subscriptions' => [], 'pending' => [], 'decisions' => [], 'unused' => []];
 
         foreach ($map['subscriptions'] as $pleskId => $entries) {
             // Before the 0.5.0: the subscription itself, not one for each module.

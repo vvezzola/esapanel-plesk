@@ -1,8 +1,8 @@
 <?php
 
 /**
- * The scheduled work, one run at a time: the synchronization of the customers and subscriptions (every 5 minutes, and
- * the button Synchronize now) and the lists of NSP (every 5 minutes).
+ * The scheduled work, one run at a time: every 5 minutes, and with the button Synchronize now, the synchronization of the
+ * customers and subscriptions, then the lists of NSP, so that a subscription just made gets its zones at once.
  */
 class Modules_Esapanel_Runner
 {
@@ -40,7 +40,17 @@ class Modules_Esapanel_Runner
             }
 
             try {
-                $plesk = (new Modules_Esapanel_Plesk())->snapshot();
+                $reader = new Modules_Esapanel_Plesk();
+                $plesk = $reader->snapshot();
+
+                foreach (array_keys($connections->all()) as $id) {
+                    if ($store->get('nsp.' . $id, [])['active'] ?? false) {
+                        // Only then: it reads every zone of Plesk.
+                        $plesk['name_servers'] = $reader->nameServersBySubscription();
+
+                        break;
+                    }
+                }
             } catch (Modules_Esapanel_Exception $exception) {
                 foreach (array_keys($connections->all()) as $id) {
                     $results[$id] = ['at' => gmdate('c'), 'failed' => $exception->getMessage()];

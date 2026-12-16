@@ -29,6 +29,8 @@ function sync_setup(): array
                 1 => ['id' => 1, 'name' => 'rossi.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'],
                 2 => ['id' => 2, 'name' => 'other.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'silver'],
             ],
+            // Every subscription names the secondary, unless a test says otherwise.
+            'name_servers' => array_fill(1, 9, ['ns1.example.com', 'ns2.example.net']),
         ],
     ];
 }

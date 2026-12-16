@@ -46,6 +46,12 @@ class FakeEsapanel
     /** @var string|null the error of every creation, to simulate a refusal whose cause is removed later */
     public $refusal = null;
 
+    /** @var string|null the error of the creation of a subscription only */
+    public $subscriptionRefusal = null;
+
+    /** @var bool an Esapanel that does not tell its secondary without a subscription (before 1.1) */
+    public $old = false;
+
     /** @var int */
     private $next = 100;
 
@@ -140,6 +146,10 @@ class FakeEsapanel
         }
 
         if ($method === 'POST' && $path === 'subscriptions') {
+            if ($this->subscriptionRefusal !== null) {
+                return [422, json_encode(['message' => $this->subscriptionRefusal])];
+            }
+
             $id = $this->next++;
             $this->subscriptions[$id] = ['id' => $id, 'status' => 'active', 'customer_id' => $data['customer_id'], 'label' => $data['label'], 'external_ref' => $data['external_ref'], 'service_plan' => ['id' => $data['service_plan_id']]];
 
@@ -164,15 +174,19 @@ class FakeEsapanel
             return $this->ok($this->subscriptions[$id]);
         }
 
-        if (preg_match('#^subscriptions/(\d+)/nsp/secondary/(server|zones)$#', $path, $match)) {
+        if ($method === 'GET' && $path === 'nsp/secondary/server' && ! $this->old) {
+            return $this->ok(['host' => 'ns.example.net', 'name_server' => 'ns2.example.net', 'name_servers' => $this->nameServers, 'addresses' => ['198.51.100.53']]);
+        }
+
+        if (preg_match('#^subscriptions/(\d+)/nsp/secondary/zones$#', $path, $match)) {
             $id = (int) $match[1];
 
             if (! isset($this->subscriptions[$id])) {
                 return [404, json_encode(['message' => 'Not found.'])];
             }
 
-            if ($match[2] === 'server') {
-                return $this->ok(['host' => 'ns.example.net', 'name_server' => 'ns2.example.net', 'name_servers' => $this->nameServers, 'addresses' => ['198.51.100.53'], 'primary' => null]);
+            if ($this->subscriptions[$id]['status'] !== 'active') {
+                return [409, json_encode(['message' => 'The subscription is not active.'])];
             }
 
             if ($method === 'PUT') {
