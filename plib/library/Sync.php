@@ -10,8 +10,9 @@
  *   chooses whether to link it to that customer or to create a new one.
  * - Suspension follows Plesk both ways; a subscription removed from Plesk, or moved to a plan that is not linked, is
  *   only suspended in the Esapanel: its data stay until the administrator deletes it there.
- * - The customers of the resellers of Plesk, and the subscriptions of its administrator, are left out in the first
- *   version.
+ * - The subscriptions of the administrator of Plesk are own subscriptions of the administrator of the Esapanel, the
+ *   owner of the API account.
+ * - The customers of the resellers of Plesk are left out in the first version.
  */
 class Modules_Esapanel_Sync
 {
@@ -19,6 +20,9 @@ class Modules_Esapanel_Sync
      * The id Plesk gives to its administrator, owner of its own subscriptions: its XML API gives no owner (0) for them.
      */
     public const PLESK_ADMIN_ID = 1;
+
+    /** @var int The customer of the Esapanel the API account belongs to: its administrator. */
+    private $administratorId;
 
     /** @var Modules_Esapanel_Store */
     private $store;
@@ -35,7 +39,7 @@ class Modules_Esapanel_Sync
     /** @var array{customers: array<int, int>, customer_info: array<int, array{name: string, email: string}>, subscriptions: array<int, array{id: int, plan: int, label: string, suspended_by_us: bool, gone: bool}>, pending: array<int, array{candidate: int, candidate_name: string, name: string, email: string}>, decisions: array<int, int|string>} */
     private $map;
 
-    /** @var array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, resellers_left_out: int, administrator_left_out: int, errors: list<string>} */
+    /** @var array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, resellers_left_out: int, errors: list<string>} */
     private $report;
 
     public function __construct(Modules_Esapanel_Store $store, Modules_Esapanel_Connections $connections)
@@ -48,17 +52,17 @@ class Modules_Esapanel_Sync
      * Bring the Esapanel of a connection in line with Plesk.
      *
      * @param  array{server_guid: string, plans: array<string, mixed>, customers: array<int, array{id: int, login: string, name: string, email: string, active: bool, owner: string}>, subscriptions: array<int, array{id: int, name: string, owner_id: int, active: bool, plan_guid: string}>}  $plesk
-     * @return array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, resellers_left_out: int, administrator_left_out: int, errors: list<string>}
+     * @return array{at: string, customers_created: int, subscriptions_created: int, updated: int, suspended: int, reactivated: int, pending: int, resellers_left_out: int, errors: list<string>}
      *
      * @throws Modules_Esapanel_Exception when the Esapanel cannot be reached at all
      */
     public function run(string $id, array $plesk): array
     {
-        $this->connections->find($id);
+        $this->administratorId = (int) $this->connections->find($id)['customer_id'];
         $this->client = $this->connections->client($id);
         $this->prefix = 'plesk:' . $plesk['server_guid'] . ':';
         $this->map = $this->store->get('map.' . $id, []) + ['customers' => [], 'customer_info' => [], 'subscriptions' => [], 'pending' => [], 'decisions' => []];
-        $this->report = ['at' => gmdate('c'), 'customers_created' => 0, 'subscriptions_created' => 0, 'updated' => 0, 'suspended' => 0, 'reactivated' => 0, 'pending' => 0, 'resellers_left_out' => 0, 'administrator_left_out' => 0, 'errors' => []];
+        $this->report = ['at' => gmdate('c'), 'customers_created' => 0, 'subscriptions_created' => 0, 'updated' => 0, 'suspended' => 0, 'reactivated' => 0, 'pending' => 0, 'resellers_left_out' => 0, 'errors' => []];
         $links = (array) $this->store->get('links.' . $id, []);
 
         // A customer chosen again, or removed from Plesk, has no question open any more.
@@ -145,26 +149,24 @@ class Modules_Esapanel_Sync
             return;
         }
 
-        // The account of the administrator of the Esapanel cannot give subscriptions to its own customer.
         if ($subscription['owner_id'] === self::PLESK_ADMIN_ID || $subscription['owner_id'] === 0) {
-            $this->report['administrator_left_out']++;
+            // The administrator of Plesk is the administrator of the Esapanel: its own subscriptions.
+            $customerId = $this->administratorId;
+        } else {
+            $customer = $customers[$subscription['owner_id']] ?? null;
 
-            return;
+            if ($customer === null) {
+                throw Modules_Esapanel_Exception::plesk('its customer was not found in Plesk.');
+            }
+
+            if ($customer['owner'] !== 'admin') {
+                $this->report['resellers_left_out']++;
+
+                return;
+            }
+
+            $customerId = $this->customer($customer);
         }
-
-        $customer = $customers[$subscription['owner_id']] ?? null;
-
-        if ($customer === null) {
-            throw Modules_Esapanel_Exception::plesk('its customer was not found in Plesk.');
-        }
-
-        if ($customer['owner'] !== 'admin') {
-            $this->report['resellers_left_out']++;
-
-            return;
-        }
-
-        $customerId = $this->customer($customer);
 
         if ($customerId === null) {
             return;

@@ -38,6 +38,7 @@ class IndexController extends pm_Controller_Action
                 'report' => $this->store->get('report.' . $id),
                 'links' => count((array) $this->store->get('links.' . $id, [])),
                 'pending' => count((new Modules_Esapanel_Sync($this->store, $this->connections))->pending($id)),
+                'nsp_active' => (new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active'],
             ];
         }
 
@@ -57,6 +58,9 @@ class IndexController extends pm_Controller_Action
         }
 
         $this->view->rows = $rows;
+        $this->view->offersNsp = array_filter($rows, function (array $row) {
+            return in_array('nsp', $row['connection']['modules'], true);
+        }) !== [];
         $this->view->settingsForm = $form;
         $this->view->version = pm_Context::getModuleInfo()->version;
     }
@@ -95,6 +99,7 @@ class IndexController extends pm_Controller_Action
         try {
             $connection = $this->connections->find($id);
             $esapanelPlans = $this->connections->client($id)->call('GET', 'plans');
+            Modules_Esapanel_Runner::rememberPlans($this->store, $id, $esapanelPlans);
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
             $this->_helper->redirector('index');
@@ -220,6 +225,13 @@ class IndexController extends pm_Controller_Action
             return;
         }
 
+        if ((new Modules_Esapanel_Nsp($this->store, $this->connections))->state($id)['active']) {
+            $this->_status->addMessage('warning', $this->lmsg('nspFirst'));
+            $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+
+            return;
+        }
+
         $form = new pm_Form_Simple();
         $form->addControlButtons(['sendTitle' => $this->lmsg('disconnect'), 'cancelLink' => pm_Context::getBaseUrl()]);
 
@@ -230,6 +242,147 @@ class IndexController extends pm_Controller_Action
         }
 
         $this->view->pageTitle = $this->lmsg('disconnectTitle', ['url' => $connection['url']]);
+        $this->view->form = $form;
+    }
+
+    /**
+     * The secondaries of the Esapanel connected: one row for each Esapanel that offers NSP, with the number of its zones.
+     */
+    public function secondariesAction(): void
+    {
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+        $rows = [];
+
+        foreach ($this->connections->all() as $id => $connection) {
+            if (! in_array('nsp', $connection['modules'], true)) {
+                continue;
+            }
+
+            $state = $nsp->state($id);
+            $rows[] = [
+                'connection' => $connection,
+                'active' => $state['active'],
+                'name_server' => (string) ($state['secondary']['name_server'] ?? ''),
+                'zones' => count($state['listed']),
+                'leaving' => count($state['leaving']),
+                'refused' => count(Modules_Esapanel_Nsp::refused($state)),
+                'without_plan' => count($state['without_plan']),
+                'report' => $state['report'],
+            ];
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspSecondariesTitle');
+        $this->view->rows = $rows;
+    }
+
+    /**
+     * NSP of one Esapanel: activate it, see its zones and their state.
+     */
+    public function nspAction(): void
+    {
+        $id = (string) $this->getRequest()->getParam('id');
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+
+        try {
+            $connection = $this->connections->find($id);
+
+            if (! $nsp->offered($id)) {
+                throw new Modules_Esapanel_Exception($this->lmsg('nspNotOffered'));
+            }
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('error', $exception->getMessage());
+            $this->_helper->redirector('index');
+
+            return;
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspTitle', ['url' => $connection['url']]);
+        $this->view->id = $id;
+        $state = $nsp->state($id);
+        $this->view->state = $state;
+
+        if (! $state['active']) {
+            $form = new pm_Form_Simple();
+            $form->addControlButtons(['sendTitle' => $this->lmsg('activate'), 'cancelLink' => pm_Context::getActionUrl('index', 'secondaries')]);
+
+            if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
+                try {
+                    Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id) {
+                        $nsp->activate($id);
+                    });
+                    // The first reading at once: the page shows the zones found.
+                    Modules_Esapanel_Runner::runNsp(true);
+                    $this->_status->addMessage('info', $this->lmsg('nspActivated'));
+                    $this->_helper->redirector('nsp', 'index', null, ['id' => $id]);
+                } catch (Modules_Esapanel_Exception $exception) {
+                    $this->_status->addMessage('error', $exception->getMessage());
+                }
+            }
+
+            $this->view->form = $form;
+
+            return;
+        }
+
+        // The state of each zone on the secondary, as the Esapanel gives it.
+        $zones = [];
+
+        try {
+            $client = $this->connections->client($id);
+        } catch (Modules_Esapanel_Exception $exception) {
+            $this->_status->addMessage('warning', $exception->getMessage());
+            $client = null;
+        }
+
+        $subscriptions = [];
+
+        foreach ($state['listed'] as $listed) {
+            $subscriptions[$listed['subscription']] = $listed['label'];
+        }
+
+        foreach ($client === null ? [] : $subscriptions as $subscriptionId => $label) {
+            try {
+                foreach ((array) ($client->call('GET', 'subscriptions/' . $subscriptionId . '/nsp/secondary/zones')['zones'] ?? []) as $zone) {
+                    $zones[(string) $zone['zone']] = $zone;
+                }
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('warning', $label . ': ' . $exception->getMessage());
+            }
+        }
+
+        $this->view->zones = $zones;
+        $this->view->refused = Modules_Esapanel_Nsp::refused($state);
+        $this->view->hasSubscriptions = $nsp->subscriptions($id) !== [];
+    }
+
+    /**
+     * Switch NSP off: leave the zones on the secondary until their expiry, or withdraw them.
+     */
+    public function nspOffAction(): void
+    {
+        $id = (string) $this->getRequest()->getParam('id');
+        $nsp = new Modules_Esapanel_Nsp($this->store, $this->connections);
+        $form = new pm_Form_Simple();
+        $form->addElement('radio', 'zones', [
+            'label' => $this->lmsg('nspOffZones'),
+            'multiOptions' => ['leave' => $this->lmsg('nspOffLeave'), 'withdraw' => $this->lmsg('nspOffWithdraw')],
+            'value' => 'leave',
+        ]);
+        $form->addControlButtons(['sendTitle' => $this->lmsg('deactivate'), 'cancelLink' => pm_Context::getActionUrl('index', 'nsp') . '?id=' . rawurlencode($id)]);
+
+        if ($this->getRequest()->isPost() && $form->isValid($this->getRequest()->getPost())) {
+            try {
+                Modules_Esapanel_Runner::withNspLock(function () use ($nsp, $id, $form) {
+                    $nsp->deactivate($id, $form->getValue('zones') === 'withdraw', new Modules_Esapanel_Plesk());
+                });
+                $this->_status->addMessage('info', $this->lmsg('nspDeactivated'));
+                $this->_helper->redirector('secondaries');
+            } catch (Modules_Esapanel_Exception $exception) {
+                $this->_status->addMessage('error', $exception->getMessage());
+            }
+        }
+
+        $this->view->pageTitle = $this->lmsg('nspOffTitle');
         $this->view->form = $form;
     }
 }

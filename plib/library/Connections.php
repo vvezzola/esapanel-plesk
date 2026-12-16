@@ -162,7 +162,7 @@ class Modules_Esapanel_Connections
         $this->store->set('connections', $all);
         $this->store->setSecret('key.' . $id, null);
 
-        foreach (['links.', 'map.', 'report.'] as $prefix) {
+        foreach (['links.', 'map.', 'report.', 'plans.', 'nsp.'] as $prefix) {
             $this->store->set($prefix . $id, null);
         }
     }

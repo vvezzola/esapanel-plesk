@@ -19,8 +19,20 @@ class FakeEsapanel
     /** @var array<int, array<string, mixed>> */
     public $subscriptions = [];
 
+    /** @var list<array<string, mixed>> the plans, as GET plans gives them */
+    public $plans = [];
+
     /** @var list<string> */
     public $calls = [];
+
+    /** @var array<int, array<string, mixed>> the last list of zones received, by subscription */
+    public $zones = [];
+
+    /** @var list<string> zones another primary already has */
+    public $taken = [];
+
+    /** @var int|null the status GET plans answers, to simulate a failure of that call only */
+    public $plansDown = null;
 
     /** @var int|null the status every call answers, to simulate a panel that does not answer */
     public $down = null;
@@ -50,6 +62,14 @@ class FakeEsapanel
 
         if ($method === 'GET' && $path === 'server/modules') {
             return $this->ok([['code' => 'nsp', 'active' => true, 'sellable' => true], ['code' => 'lsp', 'active' => false, 'sellable' => false]]);
+        }
+
+        if ($method === 'GET' && $path === 'plans') {
+            if ($this->plansDown !== null) {
+                return [$this->plansDown, json_encode(['message' => 'Server Error'])];
+            }
+
+            return $this->ok($this->plans);
         }
 
         if ($method === 'GET' && $path === 'customers') {
@@ -115,6 +135,27 @@ class FakeEsapanel
             }
 
             return $this->ok($this->subscriptions[$id]);
+        }
+
+        if (preg_match('#^subscriptions/(\d+)/nsp/secondary/(server|zones)$#', $path, $match)) {
+            $id = (int) $match[1];
+
+            if (! isset($this->subscriptions[$id])) {
+                return [404, json_encode(['message' => 'Not found.'])];
+            }
+
+            if ($match[2] === 'server') {
+                return $this->ok(['host' => 'ns.example.net', 'name_server' => 'ns2.example.net', 'addresses' => ['198.51.100.53'], 'primary' => null]);
+            }
+
+            if ($method === 'PUT') {
+                $this->zones[$id] = $data;
+                $refused = array_values(array_map(function (string $zone) {
+                    return ['zone' => $zone, 'reason' => 'another primary has it'];
+                }, array_intersect($data['zones'], $this->taken)));
+
+                return $this->ok(['added' => [], 'refused' => $refused, 'switched_off' => [], 'zones' => count($data['zones'])]);
+            }
         }
 
         return [404, json_encode(['message' => 'No route ' . $method . ' ' . $path])];
