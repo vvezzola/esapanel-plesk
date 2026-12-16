@@ -1,8 +1,8 @@
 <?php
 
 /**
- * A Plesk with one customer of the administrator, one of a reseller, and their subscriptions; the plan "gold" is
- * linked to the plan 6 of the Esapanel.
+ * A Plesk with one customer of the administrator and its subscriptions; the plan "gold" is linked to the plan 6 of the
+ * Esapanel.
  *
  * @return array{store: Modules_Esapanel_Store, esapanel: FakeEsapanel, sync: Modules_Esapanel_Sync, id: string, plesk: array<string, mixed>}
  */
@@ -21,15 +21,12 @@ function sync_setup(): array
         'id' => $id,
         'plesk' => [
             'server_guid' => 'srv',
-            'plans' => [],
             'customers' => [
                 2 => ['id' => 2, 'login' => 'rossi', 'name' => 'Rossi Srl', 'email' => 'rossi@example.org', 'active' => true, 'owner' => 'admin'],
-                3 => ['id' => 3, 'login' => 'verdi', 'name' => 'Verdi', 'email' => 'verdi@example.org', 'active' => true, 'owner' => 'reseller1'],
             ],
             'subscriptions' => [
                 1 => ['id' => 1, 'name' => 'rossi.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'gold'],
                 2 => ['id' => 2, 'name' => 'other.example', 'owner_id' => 2, 'active' => true, 'plan_guid' => 'silver'],
-                3 => ['id' => 3, 'name' => 'verdi.example', 'owner_id' => 3, 'active' => true, 'plan_guid' => 'gold'],
             ],
         ],
     ];
@@ -69,13 +66,25 @@ function test_a_plan_not_linked_brings_nothing(): void
     same(1, count($s['esapanel']->subscriptions), 'only the subscription of the linked plan');
 }
 
-function test_the_customers_of_a_reseller_of_plesk_are_left_out(): void
+function test_a_reseller_of_plesk_and_its_customer_are_two_customers_each_with_its_subscription(): void
 {
     $s = sync_setup();
+    $s['plesk']['customers'] = [
+        3 => ['id' => 3, 'login' => 'verdi', 'name' => 'Verdi', 'email' => 'verdi@example.org', 'active' => true, 'owner' => 'hosting'],
+        4 => ['id' => 4, 'login' => 'hosting', 'name' => 'Hosting Srl', 'email' => 'hosting@example.org', 'active' => true, 'owner' => 'admin'],
+    ];
+    $s['plesk']['subscriptions'] = [
+        3 => ['id' => 3, 'name' => 'verdi.example', 'owner_id' => 3, 'active' => true, 'plan_guid' => 'gold'],
+        4 => ['id' => 4, 'name' => 'hosting.example', 'owner_id' => 4, 'active' => true, 'plan_guid' => 'gold'],
+    ];
     $report = $s['sync']->run($s['id'], $s['plesk']);
 
-    same(1, $report['resellers_left_out']);
-    same(1, count($s['esapanel']->customers));
+    same([], $report['errors']);
+    $names = array_map(fn (array $customer) => $customer['name'], $s['esapanel']->customers);
+    same(['verdi.example' => 'Verdi', 'hosting.example' => 'Hosting Srl'], array_combine(
+        array_column($s['esapanel']->subscriptions, 'label'),
+        array_map(fn (array $subscription) => $names[$subscription['customer_id']], array_values($s['esapanel']->subscriptions))
+    ));
 }
 
 function test_with_the_access_of_the_customers_on_the_owner_is_invited(): void
@@ -89,7 +98,7 @@ function test_with_the_access_of_the_customers_on_the_owner_is_invited(): void
     same(false, isset($customer['password']));
 }
 
-function test_the_subscriptions_of_the_administrator_of_plesk_are_own_subscriptions_of_the_administrator_of_the_esapanel(): void
+function test_the_subscriptions_of_the_administrator_of_plesk_are_own_subscriptions_of_the_reseller_of_the_server(): void
 {
     $s = sync_setup();
     $s['plesk']['subscriptions'] = [
@@ -101,7 +110,7 @@ function test_the_subscriptions_of_the_administrator_of_plesk_are_own_subscripti
     same([], $report['errors']);
     same(0, $report['customers_created'], 'no customer for the administrator');
     same(2, $report['subscriptions_created'], 'also those without an owner in the answer of Plesk');
-    same([1, 1], array_values(array_map(fn (array $subscription) => $subscription['customer_id'], $s['esapanel']->subscriptions)));
+    same([7, 7], array_values(array_map(fn (array $subscription) => $subscription['customer_id'], $s['esapanel']->subscriptions)));
 }
 
 function test_running_again_creates_nothing_more(): void
@@ -143,6 +152,18 @@ function test_a_customer_with_the_email_of_one_already_in_the_esapanel_waits_for
     same(0, $report['customers_created']);
     same('plesk:srv:customer:2', $s['esapanel']->customers[50]['external_ref'], 'the linked customer carries the reference');
     same(50, array_values($s['esapanel']->subscriptions)[0]['customer_id']);
+}
+
+function test_two_customers_of_plesk_with_the_same_email_are_never_offered_as_one(): void
+{
+    $s = sync_setup();
+    $s['plesk']['customers'][4] = ['id' => 4, 'login' => 'hosting', 'name' => 'Hosting Srl', 'email' => 'rossi@example.org', 'active' => true, 'owner' => 'admin'];
+    $s['plesk']['subscriptions'][4] = ['id' => 4, 'name' => 'hosting.example', 'owner_id' => 4, 'active' => true, 'plan_guid' => 'gold'];
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same([], $s['sync']->pending($s['id']));
+    same(['hosting.example: The Esapanel answered 422: The owner email has already been taken.'], $report['errors'], 'told, not mixed');
+    same(1, count($s['esapanel']->customers));
 }
 
 function test_the_administrator_can_choose_a_new_customer_instead(): void
@@ -244,6 +265,36 @@ function test_a_refusal_for_one_subscription_does_not_stop_the_others(): void
     same(1, count($report['errors']));
     same(0, strpos($report['errors'][0], 'rossi.example: '), 'the error names the subscription');
     same(1, $report['subscriptions_created'], 'bianchi.example created anyway');
+}
+
+function test_a_creation_refused_succeeds_at_the_next_run_once_its_cause_is_removed(): void
+{
+    $s = sync_setup();
+    $s['esapanel']->refusal = 'The reseller has no reseller plan.';
+    same(['rossi.example: The Esapanel answered 422: The reseller has no reseller plan.'], $s['sync']->run($s['id'], $s['plesk'])['errors']);
+
+    $s['esapanel']->refusal = null;
+    $report = $s['sync']->run($s['id'], $s['plesk']);
+
+    same([1, 1, []], [$report['customers_created'], $report['subscriptions_created'], $report['errors']]);
+}
+
+function test_a_connection_made_with_an_account_of_the_administrator_is_not_synchronized(): void
+{
+    $s = sync_setup();
+    $connections = $s['store']->get('connections');
+    unset($connections[$s['id']]['tier']);
+    $s['store']->set('connections', $connections);
+
+    fails(function () use ($s) {
+        $s['sync']->run($s['id'], $s['plesk']);
+    }, 'connect it again with the account of the reseller');
+    same([], posts($s['esapanel']));
+
+    $s['store']->set('nsp.' . $s['id'], ['active' => true]);
+    fails(function () use ($s) {
+        (new Modules_Esapanel_Nsp($s['store'], new Modules_Esapanel_Connections($s['store'], $s['esapanel'])))->run($s['id'], new FakePlesk());
+    }, 'connect it again with the account of the reseller');
 }
 
 function test_an_esapanel_that_does_not_answer_stops_the_run(): void

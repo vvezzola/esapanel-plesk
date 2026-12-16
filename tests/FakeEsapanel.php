@@ -6,13 +6,13 @@
  */
 class FakeEsapanel
 {
-    /** @var array<string, mixed> */
     /** @var list<string> all the name servers of the Esapanel, the first one its own */
     public $nameServers = ['ns2.example.net', 'ns3.example.net'];
 
+    /** @var array<string, mixed> */
     public $me = [
         'id' => 4, 'username' => 'api-plesk', 'role' => 'hosting_panel',
-        'customer' => ['id' => 1, 'name' => 'Provider', 'tier' => 'admin'],
+        'customer' => ['id' => 7, 'name' => 'Plesk server', 'tier' => 'reseller'],
         'actions' => Modules_Esapanel_Connections::REQUIRED_ACTIONS,
     ];
 
@@ -40,6 +40,12 @@ class FakeEsapanel
     /** @var int|null the status every call answers, to simulate a panel that does not answer */
     public $down = null;
 
+    /** @var array<string, array{0: int, 1: string}> the answers kept by Idempotency-Key, as the Esapanel does for a day */
+    private $kept = [];
+
+    /** @var string|null the error of every creation, to simulate a refusal whose cause is removed later */
+    public $refusal = null;
+
     /** @var int */
     private $next = 100;
 
@@ -49,6 +55,20 @@ class FakeEsapanel
      */
     public function __invoke(string $method, string $url, array $headers, ?string $body): array
     {
+        $key = implode('', preg_grep('/^Idempotency-Key:/', $headers));
+
+        if ($key !== '') {
+            return $this->kept[$key] = $this->kept[$key] ?? $this->answer($method, $url, $body);
+        }
+
+        return $this->answer($method, $url, $body);
+    }
+
+    /**
+     * @return array{0: int, 1: string}
+     */
+    private function answer(string $method, string $url, ?string $body): array
+    {
         $parts = parse_url($url);
         parse_str($parts['query'] ?? '', $query);
         $path = substr($parts['path'], strlen('/api/v1/'));
@@ -57,6 +77,10 @@ class FakeEsapanel
 
         if ($this->down !== null) {
             return [$this->down, json_encode(['message' => 'down'])];
+        }
+
+        if ($method === 'POST' && $this->refusal !== null) {
+            return [422, json_encode(['message' => $this->refusal])];
         }
 
         if ($method === 'GET' && $path === 'me') {

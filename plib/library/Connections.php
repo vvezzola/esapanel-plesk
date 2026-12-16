@@ -30,7 +30,7 @@ class Modules_Esapanel_Connections
     /**
      * The connections, by id.
      *
-     * @return array<string, array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}>
+     * @return array<string, array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}>
      */
     public function all(): array
     {
@@ -38,7 +38,7 @@ class Modules_Esapanel_Connections
     }
 
     /**
-     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
      *
      * @throws Modules_Esapanel_Exception
      */
@@ -51,6 +51,25 @@ class Modules_Esapanel_Connections
         }
 
         return $all[$id];
+    }
+
+    /**
+     * A connection that may work: one made before the 0.4.0, with an account of the administrator of the Esapanel, would
+     * make the customers of Plesk its own.
+     *
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
+     *
+     * @throws Modules_Esapanel_Exception
+     */
+    public function ofReseller(string $id): array
+    {
+        $connection = $this->find($id);
+
+        if (($connection['tier'] ?? null) !== 'reseller') {
+            throw new Modules_Esapanel_Exception('This Esapanel was connected with an account of its administrator: disconnect it and connect it again with the account of the reseller of this server.', -1);
+        }
+
+        return $connection;
     }
 
     /**
@@ -71,10 +90,10 @@ class Modules_Esapanel_Connections
     }
 
     /**
-     * Try the address and the key, and keep them: the account must be of the administrator of the Esapanel (not of a
-     * reseller) and must be able to manage customers and subscriptions.
+     * Try the address and the key, and keep them: the account must be of the reseller that the administrator of the
+     * Esapanel created for this Plesk server, and must be able to manage customers and subscriptions.
      *
-     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, modules: list<string>, connected_at: string}
+     * @return array{id: string, url: string, account: string, account_id: int, customer_id: int, customer_name: string, tier?: string, modules: list<string>, connected_at: string}
      *
      * @throws Modules_Esapanel_Exception
      */
@@ -89,8 +108,8 @@ class Modules_Esapanel_Connections
         $client = new Modules_Esapanel_Client($url, $key, $this->transport);
         $me = $client->call('GET', 'me');
 
-        if (($me['customer']['tier'] ?? null) !== 'admin') {
-            throw new Modules_Esapanel_Exception('The API account must belong to the administrator of the Esapanel, not to a reseller or a customer.');
+        if (($me['customer']['tier'] ?? null) !== 'reseller') {
+            throw new Modules_Esapanel_Exception('The API account must belong to the reseller of this Plesk server in the Esapanel, not to its administrator or to a customer.');
         }
 
         $missing = array_values(array_diff(self::REQUIRED_ACTIONS, (array) ($me['actions'] ?? [])));
@@ -120,6 +139,7 @@ class Modules_Esapanel_Connections
             'account_id' => (int) $me['id'],
             'customer_id' => (int) $me['customer']['id'],
             'customer_name' => (string) ($me['customer']['name'] ?? ''),
+            'tier' => 'reseller',
             'modules' => $modules,
             'connected_at' => gmdate('c'),
         ];

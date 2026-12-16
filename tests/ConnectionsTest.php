@@ -11,22 +11,24 @@ function test_a_connection_keeps_the_address_the_key_and_the_modules_offered(): 
     $connection = connections_with(new FakeEsapanel(), $store)->connect('panel.example.com:9943/login', ' key-1 ');
 
     same('https://panel.example.com:9943', $connection['url']);
-    same(1, $connection['customer_id']);
+    same(7, $connection['customer_id']);
     same(['nsp'], $connection['modules'], 'only the modules active and sold');
     same('key-1', $store->secret('key.' . $connection['id']));
     same([$connection['id']], array_keys($store->get('connections')));
 }
 
-function test_an_account_of_a_reseller_is_refused(): void
+function test_an_account_of_the_administrator_or_of_a_customer_is_refused(): void
 {
-    $esapanel = new FakeEsapanel();
-    $esapanel->me['customer']['tier'] = 'reseller';
-    $store = new Modules_Esapanel_Store([]);
+    foreach (['admin', 'client'] as $tier) {
+        $esapanel = new FakeEsapanel();
+        $esapanel->me['customer']['tier'] = $tier;
+        $store = new Modules_Esapanel_Store([]);
 
-    fails(function () use ($esapanel, $store) {
-        connections_with($esapanel, $store)->connect('https://panel.example.com', 'key');
-    }, 'must belong to the administrator');
-    same([], $store->get('connections', []), 'nothing kept');
+        fails(function () use ($esapanel, $store) {
+            connections_with($esapanel, $store)->connect('https://panel.example.com', 'key');
+        }, 'must belong to the reseller of this Plesk server');
+        same([], $store->get('connections', []), 'nothing kept');
+    }
 }
 
 function test_a_role_that_cannot_manage_customers_and_subscriptions_is_refused(): void

@@ -66,7 +66,7 @@ class IndexController extends pm_Controller_Action
     }
 
     /**
-     * Connect an Esapanel with the key of an API account of its administrator.
+     * Connect an Esapanel with the key of an API account of the reseller of this server.
      */
     public function connectAction(): void
     {
@@ -90,7 +90,7 @@ class IndexController extends pm_Controller_Action
     }
 
     /**
-     * Link the service plans of the administrator of Plesk to the plans of the Esapanel.
+     * Link the service plans of Plesk, of the administrator and of the resellers, to the plans of the Esapanel.
      */
     public function plansAction(): void
     {
@@ -100,6 +100,7 @@ class IndexController extends pm_Controller_Action
             $connection = $this->connections->find($id);
             $esapanelPlans = $this->connections->client($id)->call('GET', 'plans');
             Modules_Esapanel_Runner::rememberPlans($this->store, $id, $esapanelPlans);
+            $pleskPlans = (new Modules_Esapanel_Plesk())->plans();
         } catch (Modules_Esapanel_Exception $exception) {
             $this->_status->addMessage('error', $exception->getMessage());
             $this->_helper->redirector('index');
@@ -116,12 +117,11 @@ class IndexController extends pm_Controller_Action
         }
 
         $links = (array) $this->store->get('links.' . $id, []);
-        $pleskPlans = (new Modules_Esapanel_Plesk())->plans();
         $form = new pm_Form_Simple();
 
         foreach ($pleskPlans as $guid => $plan) {
             $form->addElement('select', 'plan_' . md5($guid), [
-                'label' => $plan['name'],
+                'label' => $plan['owner'] === '' ? $plan['name'] : $this->lmsg('resellerPlan', ['plan' => $plan['name'], 'reseller' => $plan['owner']]),
                 'multiOptions' => $options,
                 'value' => isset($links[$guid]) ? (string) $links[$guid] : '',
             ]);
