@@ -130,3 +130,16 @@ function test_a_refused_list_of_resellers_means_none_only_on_an_edition_without_
         pm_License::$resellers = true;
     }
 }
+
+function test_a_plesk_without_domains_has_no_subscriptions_and_no_zones(): void
+{
+    $plesk = plesk_with_a_reseller();
+    // Plesk 18.0.83 answers an empty list with a result without an id, not with the error 1013.
+    pm_ApiRpc::$answers['<webspace><get><filter/><dataset><gen_info/><subscriptions/></dataset></get></webspace>'] = '<webspace><get><result><status>ok</status></result></get></webspace>';
+    pm_ApiRpc::$answers['<webspace><get><filter/><dataset><gen_info/></dataset></get></webspace>'] = '<webspace><get><result><status>ok</status></result></get></webspace>';
+    pm_ApiRpc::$answers['<site><get><filter/><dataset><gen_info/></dataset></get></site>'] = '<site><get><result><status>ok</status></result></get></site>';
+    pm_ApiRpc::$answers['<site-alias><get><filter/></get></site-alias>'] = '<site-alias><get><result><status>ok</status></result></get></site-alias>';
+
+    same([], $plesk->subscriptions());
+    same([], $plesk->domains());
+}
